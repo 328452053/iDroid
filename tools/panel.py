@@ -16,7 +16,8 @@
 
 IDROID_PANEL_PORT names another port than 27042 (a second system's panel link).
 A system scripts/boot.sh started serves the link on TCP. The app's serves it on a private
-socket only, and on TCP too with `--panel-port 27042` in its files/ikernel.args.
+socket only, and on TCP too with `--panel-port` and `27042` on two lines of its
+files/ikernel.args.
 
 Several commands can follow each other: `swipe ... shot after.png` (a shot after an
 action waits a moment for the screen to settle). `listen` stands alone: the speaker has

@@ -109,8 +109,8 @@ Options accepted by `ikernel` (via `scripts/boot.sh [options]`, `scripts/run.sh`
 into a boot; connecting earlier hangs waiting for the listener). Serves multiple clients at
 once. A system booted from the shell (`scripts/boot.sh`) serves it on TCP. The app's system
 serves it only on its private socket (`files/panel.sock`), which `adb forward` cannot
-reach; for `tools/panel.py` add `--panel-port 27042` to `files/ikernel.args` (one option
-per line) and restart iOS, which opens TCP as well.
+reach. For `tools/panel.py`, write `--panel-port` and `27042` on two lines of
+`files/ikernel.args` (one argument per line, as above) and restart iOS: TCP is served as well.
 
 ```sh
 adb forward tcp:27042 tcp:27042
