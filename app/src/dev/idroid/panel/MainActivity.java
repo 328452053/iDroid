@@ -811,7 +811,8 @@ public final class MainActivity extends Activity {
             }
             if (state == Kernel.State.FAILED)
                 panel.setStatus(Device.current(app).words(app.getString(R.string.status_failed)).toString(),
-                        app.getString(R.string.status_failed_detail));
+                        Kernel.gpuRequired() ? Device.current(app).words(app.getString(R.string.gpu_required)).toString()
+                                : app.getString(R.string.status_failed_detail));
             else if (first) {
                 panel.clearFailure();  // a first boot on its way is not the failure the last one left
                 panel.setStatus(app.getString(R.string.status_first_boot), app.getString(R.string.status_first_boot_detail));

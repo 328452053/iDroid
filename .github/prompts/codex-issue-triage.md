@@ -149,9 +149,10 @@ Choose one. Closing categories close only when your confidence is `high`, so res
 - `unsupported`: the device is below a documented requirement, and that is what the
   report is about. `high` only when the logs or the stated hardware show the missing
   requirement (the CPU check, the kernel, or `gpu-probe.log` refusing the GPU) **and**
-  the complaint is what the requirement explains: a GPU refused draws on the processor,
-  so slowness and missing blur or Liquid Glass are expected; iOS failing to start is not,
-  and stays `bug` or `needs_info`.
+  the complaint is what the requirement explains: a GPU refused stops the setup guide
+  at its GPU step and iOS does not start (versions before this drew on the processor,
+  where slowness and missing blur or Liquid Glass were expected); iOS failing to start
+  for another reason is not, and stays `bug` or `needs_info`.
 - `feature_request`: asks for something new (a feature, a setting, support for a GPU or
   device) rather than reporting a failure. Such requests belong in Discussions.
 - `question`: asks how to use iDroid or whether something works, without a failure to

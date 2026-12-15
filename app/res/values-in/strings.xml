@@ -44,7 +44,7 @@
     <string name="device_unsupported">Perangkat ini tidak dapat menjalankan iOS.</string>
 
     <string name="gpu_title">Grafis</string>
-    <string name="gpu_body">iOS merender grafis dengan GPU perangkat ini jika memungkinkan. Tanpa GPU, iOS merender di prosesor: tetap berfungsi, tetapi lambat.</string>
+    <string name="gpu_body">iOS merender grafis dengan GPU perangkat ini, dan memerlukan GPU yang dapat melakukannya.</string>
     <string name="gpu_checking">Memeriksa GPU…</string>
     <string name="gpu_ok">GPU dapat merender grafis untuk iOS.</string>
     <string name="gpu_experimental">Dukungan GPU eksperimental (PanVK): GPU dapat merender grafis untuk iOS.</string>

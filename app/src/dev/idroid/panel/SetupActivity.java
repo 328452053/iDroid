@@ -214,6 +214,8 @@ public final class SetupActivity extends Activity {
                 // The GPU answered, for a device it was asked for after all, that iOS draws
                 // with it: with memory fine too there is nothing to say.
                 if (!noticeApplies()) { go(Step.FIRST_BOOT); return; }
+                // No way past a GPU that cannot draw for iOS: its step says so.
+                if (Boolean.TRUE.equals(cpuRendering()) && !cpuAllowed()) { go(Step.GPU); return; }
                 notice(); break;
             case FIRST_BOOT: firstBoot(); break;
         }
@@ -428,6 +430,11 @@ public final class SetupActivity extends Activity {
         return gpu.cpuRendering();
     }
 
+    /** Drawing on the CPU is a developer's (Gpu.cpuAllowed): the guide stops at the GPU step otherwise. */
+    private boolean cpuAllowed() {
+        return Gpu.cpuAllowed(Kernel.home(this));
+    }
+
     /** Asks the GPU for its answer, as the GPU step does, where it has not been asked for this device. */
     private void askGpu() {
         if (gpuFor != Device.current(this) && !probing) gpu = null;
@@ -451,9 +458,15 @@ public final class SetupActivity extends Activity {
     private void gpu() {
         title.setText(words(getText(R.string.gpu_title)));
         text(body, getString(R.string.gpu_body), 16, WHITE);
+        boolean allowed = cpuAllowed();
         if (!Gpu.supportsHost()) {
-            item(R.string.gpu_title, getString(R.string.gpu_old_android), AMBER);
-            if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
+            if (allowed) {
+                item(R.string.gpu_title, getString(R.string.gpu_old_android), AMBER);
+                if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
+            } else {
+                item(R.string.gpu_title, getString(R.string.gpu_required_android), RED);
+                next.setEnabled(false);
+            }
             return;
         }
         askGpu();
@@ -467,16 +480,21 @@ public final class SetupActivity extends Activity {
         }
         int appsMsg = Device.current(this) == Device.WATCH ? R.string.gpu_apps : R.string.gpu_apps_device;
         int servicesMsg = Device.current(this) == Device.PAD ? R.string.gpu_pad_services : R.string.gpu_services;
-        int what = gpu == Gpu.Probe.YES ? R.string.gpu_ok
+        // Drawn on the CPU iOS is too slow to use: the guide ends here, with what the host
+        // said for a report of this device's GPU.
+        boolean blocked = gpu.cpuRendering() && !allowed;
+        int what = blocked ? (gpu == Gpu.Probe.NO_HOST ? R.string.gpu_required_build : R.string.gpu_required)
+                : gpu == Gpu.Probe.YES ? R.string.gpu_ok
                 : gpu == Gpu.Probe.EXPERIMENTAL ? R.string.gpu_experimental
                 : gpu == Gpu.Probe.APPS ? appsMsg
                 : gpu == Gpu.Probe.SERVICES ? servicesMsg
                 : gpu == Gpu.Probe.NO_HOST ? R.string.gpu_no_host : R.string.gpu_refused;
-        int color = gpu == Gpu.Probe.YES || gpu == Gpu.Probe.APPS ? GREEN
+        int color = blocked ? RED : gpu == Gpu.Probe.YES || gpu == Gpu.Probe.APPS ? GREEN
                 : gpu == Gpu.Probe.EXPERIMENTAL ? BLUE : AMBER;
         item(R.string.gpu_title, getString(what), color);
         if (gpu == Gpu.Probe.NO_HOST || gpu == Gpu.Probe.REFUSED) {
-            if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
+            if (blocked) text(body, getString(R.string.gpu_required_report), 14, GREY);
+            else if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
             String detail = Gpu.probeDetail(this, gpu);
             text(body, detail, 14, GREY);
             Button copy = button(body, getString(R.string.gpu_copy), null);
@@ -486,6 +504,7 @@ public final class SetupActivity extends Activity {
                 copy.setText(R.string.phantom_copied);
             });
         }
+        if (blocked) next.setEnabled(false);
     }
 
     private void background() {

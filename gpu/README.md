@@ -1,6 +1,6 @@
 # Hardware rendering
 
-The app uses CPU rendering on Android 10. The GPU host needs Android 11 or later.
+The app needs the GPU host, and the host needs Android 11 or later: Android 10 is not supported.
 On Android 11 the display link assigns each live buffer an ID until the reader removes it.
 On Android 12 and later it uses the platform buffer IDs.
 
@@ -74,7 +74,7 @@ Besides the device and build requirements ([README.md](../README.md),
   and omit `--gpu-not cameracaptured` from the development script's options. The
   preview graph needs Metal even when Camera.app draws on the CPU. If the service
   cannot use the GPU, ikernel omits the camera for that boot. A `no-gpu` file still
-  disables the host. The CPU window server needs standard-gamut snapshots and PNG
+  disables the host. The app starts this host only with `allow-cpu` (below). The CPU window server needs standard-gamut snapshots and PNG
   gallery resources. The Android app sets aside previous ATX scratch caches on upgrade.
 - [rustup](https://rustup.rs). The reims-vgpu working copy names its toolchain (a dated
   nightly, installed on first use); that toolchain needs the Android target:
@@ -108,8 +108,15 @@ with `TURNIP_NOTICES=FILE`, its notices (its Mesa, and the copyright notices and
 built into it).
 
 Where the host does not start (no GPU the library takes, a package built without
-`build/gpu`), the app boots iOS on the CPU as before. An empty file `no-gpu` in the
-app's `files` directory does the same on purpose. The host's log is `files/gpu-host.log`.
+`build/gpu`), the app does not boot iOS: the setup guide stops at its GPU step, and a system
+installed by an earlier version stays in place but says why it did not start. Drawn on the CPU
+iOS is too slow to use, and read as a bug of iDroid's to those it was offered to. For
+development an empty file `allow-cpu` in the app's `files` directory
+(`adb shell run-as dev.idroid.panel touch files/allow-cpu`) boots iOS on the CPU as before
+and keeps the host that serves the wallpapers and the camera alone; an empty file `no-gpu`
+leaves the host out on purpose. `scripts/boot-gpu.sh --sw` and the `shell` target do not go
+through the app and are not affected. Safe mode still draws on the CPU, on a device whose GPU
+can draw for iOS. The host's log is `files/gpu-host.log`.
 
 ```sh
 scripts/gpu-sources.sh && scripts/build-gpu.sh && scripts/build.sh && scripts/build-apk.sh

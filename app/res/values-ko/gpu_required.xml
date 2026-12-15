@@ -1,0 +1,7 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="gpu_required">iOS에는 화면을 그릴 수 있는 GPU가 필요하지만, 이 기기의 GPU로는 그릴 수 없습니다. 설치된 내용은 유지됩니다.</string>
+    <string name="gpu_required_android">iOS에는 하드웨어 렌더링이 필요하며, 이는 Android 11 이상에서만 가능합니다. 이 기기는 지원되지 않습니다.</string>
+    <string name="gpu_required_build">이 빌드의 앱에는 GPU 지원이 없어 iOS를 시작할 수 없습니다.</string>
+    <string name="gpu_required_report">iOS는 더 이상 프로세서로 그리지 않습니다. 너무 느려서 쓸 수 없었기 때문입니다. 이 기기의 GPU를 제보하려면 아래 세부 정보를 복사하세요.</string>
+</resources>

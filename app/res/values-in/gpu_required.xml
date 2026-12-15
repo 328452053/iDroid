@@ -1,0 +1,7 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<resources>
+    <string name="gpu_required">iOS memerlukan GPU yang dapat merender grafisnya, dan GPU perangkat ini tidak dapat. Yang sudah terpasang tetap disimpan.</string>
+    <string name="gpu_required_android">iOS memerlukan rendering perangkat keras, yang memerlukan Android 11 atau lebih baru. Perangkat ini tidak didukung.</string>
+    <string name="gpu_required_build">Build aplikasi ini tidak memiliki dukungan GPU: iOS tidak dapat dimulai.</string>
+    <string name="gpu_required_report">iOS tidak lagi dirender dengan prosesor: terlalu lambat untuk digunakan. Untuk melaporkan GPU perangkat ini, salin detail di bawah.</string>
+</resources>

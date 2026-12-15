@@ -41,7 +41,7 @@
     <string name="device_unsupported">这台设备无法运行 iOS。</string>
 
     <string name="gpu_title">图形</string>
-    <string name="gpu_body">iOS 尽量用这台设备的 GPU 绘制。没有 GPU 时 iOS 用处理器绘制：能用，但很慢。</string>
+    <string name="gpu_body">iOS 用这台设备的 GPU 绘制，并且需要 GPU 能为它绘制。</string>
     <string name="gpu_checking">正在检测 GPU…</string>
     <string name="gpu_ok">GPU 可以为 iOS 绘制。</string>
     <string name="gpu_experimental">实验性 GPU 支持（PanVK）：GPU 可以为 iOS 绘制。</string>

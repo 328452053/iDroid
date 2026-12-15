@@ -120,6 +120,17 @@ final class Gpu {
     }
 
     /**
+     * Drawing iOS on the CPU is for development alone: too slow to use, it read as a bug of
+     * iDroid's to those it was offered to. An empty file beside the root allows it, which
+     * only a developer can put there (adb shell run-as): allow-cpu, where the GPU cannot draw
+     * for iOS, or no-gpu, which leaves the GPU out on purpose. Without one, a boot the GPU
+     * does not draw does not start (Kernel.boot) and the guide stops at its GPU step.
+     */
+    static boolean cpuAllowed(File home) {
+        return new File(home, "allow-cpu").exists() || new File(home, "no-gpu").exists();
+    }
+
+    /**
      * Starts the host and returns ikernel's options for a boot that draws with it; none
      * where there is no host to start. See attempts() for driver and compositor selection.
      */
@@ -297,7 +308,14 @@ final class Gpu {
     private static List<Attempt> attempts(Context c, File home, Device device) {
         boolean shim = new File(c.getApplicationInfo().nativeLibraryDir, SHIM).isFile();
         boolean appsOnly = device != Device.MAC && new File(home, "gpu-apps-only").exists();
-        return attempts(device, drivers(c, home), shim, appsOnly);
+        return attempts(device, drivers(c, home), shim, appsOnly, cpuAllowed(home));
+    }
+
+    /** Without the attempts that leave iOS drawn on the CPU (a host for the wallpapers alone), unless allowed. */
+    static List<Attempt> attempts(Device device, List<Driver> drivers, boolean shim, boolean appsOnly, boolean cpu) {
+        List<Attempt> order = attempts(device, drivers, shim, appsOnly);
+        if (!cpu) order.removeIf(a -> a.probe.cpuRendering());
+        return order;
     }
 
     static List<Attempt> attempts(Device device, List<Driver> drivers, boolean shim, boolean appsOnly) {
