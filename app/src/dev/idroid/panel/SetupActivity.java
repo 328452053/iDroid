@@ -222,11 +222,7 @@ public final class SetupActivity extends Activity {
             case BACKGROUND: background(); break;
             case FIRMWARE: firmware(); break;
             case NOTICE:
-                // The GPU answered, for a device it was asked for after all, that iOS draws
-                // with it: with memory fine too there is nothing to say.
                 if (!noticeApplies()) { go(Step.FIRST_BOOT); return; }
-                // No way past a GPU that cannot draw for iOS: its step says so.
-                if (Boolean.TRUE.equals(cpuRendering()) && !cpuAllowed()) { go(Step.GPU); return; }
                 notice(); break;
             case FIRST_BOOT: firstBoot(); break;
         }
@@ -426,13 +422,12 @@ public final class SetupActivity extends Activity {
 
     /**
      * Whether the step before iOS starts has something to say: memory below what the guide
-     * recommends, or iOS drawing on the CPU. Where the GPU has not answered yet it may have
-     * to: the step asks, and goes on at once where there is nothing to say.
+     * recommends. Not iOS drawn on the CPU: that was chosen at the GPU step, whose dialog
+     * said what to expect (chooseCpu), and is not said twice.
      */
     private boolean noticeApplies() {
         if (!Device.current(this).ios()) return false;  // the phone's and the iPad's guide
-        Boolean cpu = cpuRendering();
-        return memoryBelowRecommended() || cpu == null || cpu;
+        return memoryBelowRecommended();
     }
 
     /** Whether iOS will draw on the CPU; null while the GPU has not answered for this device. */
@@ -513,7 +508,7 @@ public final class SetupActivity extends Activity {
                 gpuFor = asked;
                 probing = false;
                 if (!isFinishing()
-                        && (step == Step.GPU || step == Step.NOTICE || step == Step.FIRMWARE))
+                        && (step == Step.GPU || step == Step.FIRMWARE))
                     render();
             });
         }, "gpu probe").start();
@@ -846,31 +841,16 @@ public final class SetupActivity extends Activity {
 
     /**
      * The step before the start, where this device is below what iDroid recommends: less
-     * memory than the guide asks for, or iOS drawing on the CPU. One framed card, its head
-     * the warning and its rows what to expect, so that stutter and screens that do not draw
-     * right read as this device's behaviour rather than as bugs.
+     * memory than the guide asks for. One framed card, its head the warning and its row what
+     * to expect, so that apps closing reads as this device's behaviour rather than as a bug.
      */
     private void notice() {
         title.setText(words(getText(R.string.notice_title)));
-        Boolean cpu = cpuRendering();
         LinearLayout card = ui.card(body, null, AMBER);
         noticeHead(card);
-        if (Boolean.TRUE.equals(cpu))
-            ui.noteRow(card, getString(R.string.gpu_title), getString(R.string.notice_cpu));
-        if (memoryBelowRecommended())
-            ui.noteRow(card, getString(R.string.device_memory),
-                    getString(R.string.notice_memory, soldMemory() + " GB"));
+        ui.noteRow(card, getString(R.string.device_memory),
+                getString(R.string.notice_memory, soldMemory() + " GB"));
         ui.footer(card, getText(R.string.notice_expected));
-        if (cpu == null) {
-            // The GPU step was not gone through (a guide reopened with the firmware installed):
-            // asked for here, a moment, then the step says all it has to or goes on.
-            askGpu();
-            ProgressBar spinner = new ProgressBar(this);
-            spinner.setIndeterminateTintList(ColorStateList.valueOf(GREEN));
-            body.addView(spinner, wrap(dp(16)));
-            text(body, getString(R.string.gpu_checking), 15, GREY);
-            next.setEnabled(false);
-        }
         next.setText(getString(R.string.notice_continue));
     }
 

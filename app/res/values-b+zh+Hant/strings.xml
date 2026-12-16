@@ -119,7 +119,6 @@
     <string name="notice_title">iPhone 可能會比較慢</string>
     <string name="notice_banner_title">這台裝置低於 iDroid 的建議規格</string>
     <string name="notice_banner_body">iOS 仍會啟動並可使用，但某些地方速度會比較慢。這在這台裝置上是預期內的情況。</string>
-    <string name="notice_cpu">iOS 使用處理器而非 GPU 來繪圖：動畫和捲動會卡頓，有些畫面或應用程式可能無法正確繪製。</string>
     <string name="notice_memory">%1$s。建議使用 8 GB 記憶體：同時開啟多個應用程式時可能會被關閉，記憶體不足時 Android 也可能會終止 iOS。</string>
     <string name="notice_expected">這些情況在這台裝置上都屬於預期現象，不是錯誤。若要回報問題，請註明裝置型號與記憶體，以便區分真正的錯誤與上述情況。</string>
     <string name="notice_continue">我了解</string>

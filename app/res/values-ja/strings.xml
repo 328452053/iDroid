@@ -123,7 +123,6 @@
     <string name="notice_title">iPhone の動作が遅くなります</string>
     <string name="notice_banner_title">このデバイスは iDroid の推奨環境を下回っています</string>
     <string name="notice_banner_body">iOS は起動して使用できますが、場面によっては動作が重くなります。このデバイスでは想定内の挙動です。</string>
-    <string name="notice_cpu">GPU ではなくプロセッサで描画するため、アニメーションやスクロールがカクついたり、一部の画面やアプリが正しく描画されなかったりする場合があります。</string>
     <string name="notice_memory">%1$s。8 GB 以上を推奨します。複数アプリを開くと終了したり、メモリ不足時に Android が iOS を終了したりする場合があります。</string>
     <string name="notice_expected">これらはこのデバイスにおける想定内の現象であり、不具合ではありません。問題を報告する際は、本来のバグと切り分けられるよう機種名とメモリ容量を明記してください。</string>
     <string name="notice_continue">了解しました</string>

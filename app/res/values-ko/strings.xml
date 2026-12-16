@@ -191,7 +191,6 @@
     <string name="notice_title">iPhone 속도가 느릴 수 있습니다</string>
     <string name="notice_banner_title">이 기기는 iDroid 권장 사양에 못 미칩니다</string>
     <string name="notice_banner_body">iOS를 시작해 사용할 수는 있지만 곳곳에서 느립니다. 이 기기에서는 정상입니다.</string>
-    <string name="notice_cpu">iOS가 GPU 대신 프로세서로 화면을 그립니다. 애니메이션과 스크롤이 끊기고, 일부 화면이나 앱이 제대로 그려지지 않을 수 있습니다.</string>
     <string name="notice_memory">%1$s. 8GB를 권장합니다. 앱을 여러 개 열면 앱이 종료될 수 있고, 메모리가 부족하면 Android가 iOS를 중지할 수 있습니다.</string>
     <string name="notice_expected">이는 버그가 아니라 이 기기에서 예상되는 현상입니다. 문제를 신고할 때는 기기 모델과 메모리 용량을 적어 주세요. 그래야 실제 버그와 구분할 수 있습니다.</string>
     <string name="notice_continue">확인했습니다</string>
