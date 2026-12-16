@@ -119,6 +119,7 @@ public final class SetupActivity extends Activity {
         // 下载 / 初始化向导也隐藏状态栏与导航栏；root 自身的内边距会叠加刘海安全区。
         immersive = ImmersiveMode.attach(this, root);
 
+        opened = Device.current(this);
         if (saved != null) step = Step.valueOf(saved.getString("step", Step.WELCOME.name()));
         else if (DownloadService.cleaning())
             step = getIntent().getBooleanExtra(FIRMWARE_STEP, false) ? Step.FIRMWARE : Step.DEVICE;
@@ -430,8 +431,11 @@ public final class SetupActivity extends Activity {
      * without all a boot needs of it.
      */
     private boolean bootRefused() {
-        return getIntent().getBooleanExtra(GPU_STEP, false);
+        return getIntent().getBooleanExtra(GPU_STEP, false) && Device.current(this) == opened;
     }
+
+    /** The device the guide was opened for: a refused boot is that one's, not of one chosen since. */
+    private Device opened;
 
     /** CPU rendering was chosen (Gpu.cpuAllowed): the guide stops at the GPU step otherwise. */
     private boolean cpuAllowed() {

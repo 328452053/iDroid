@@ -2,7 +2,7 @@
 <resources>
     <string name="gpu_required">iOS には描画できる GPU が必要ですが、このデバイスの GPU では描画できません。インストール済みの内容は残ります。</string>
     <string name="gpu_unsupported">GPU は iOS を描画できません。このデバイスには対応していません。</string>
-    <string name="gpu_required_android">iOS にはハードウェアレンダリングが必要で、それには Android 11 以降が必要です。このデバイスには対応していません。</string>
+    <string name="gpu_required_android">ハードウェアレンダリングには Android 11 以降が必要です。このデバイスには対応していません。</string>
     <string name="gpu_required_build">このビルドのアプリには GPU サポートがありません。</string>
     <string name="gpu_required_report">このデバイスの GPU を報告するときは、下の詳細をコピーしてください。</string>
     <string name="gpu_cpu_anyway">それでも CPU レンダリングを使う</string>

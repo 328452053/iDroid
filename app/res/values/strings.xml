@@ -43,7 +43,7 @@
     <string name="device_unsupported">This device cannot run iOS.</string>
 
     <string name="gpu_title">Graphics</string>
-    <string name="gpu_body">iOS draws with this device\'s GPU, and needs one that can draw for it.</string>
+    <string name="gpu_body">iOS draws with this device\'s GPU. A device whose GPU cannot draw for iOS is not supported.</string>
     <string name="gpu_checking">Checking the GPU…</string>
     <string name="gpu_ok">The GPU can draw for iOS.</string>
     <string name="gpu_experimental">Experimental GPU support (PanVK): the GPU can draw for iOS.</string>

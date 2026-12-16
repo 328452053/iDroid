@@ -44,7 +44,7 @@
     <string name="device_unsupported">このデバイスでは iOS を実行できません。</string>
 
     <string name="gpu_title">グラフィックス</string>
-    <string name="gpu_body">iOS はこのデバイスの GPU で描画します。iOS を描画できる GPU が必要です。</string>
+    <string name="gpu_body">iOS はこのデバイスの GPU で描画します。GPU が iOS を描画できないデバイスには対応していません。</string>
     <string name="gpu_checking">GPU を確認中…</string>
     <string name="gpu_ok">GPU で iOS を描画できます。</string>
     <string name="gpu_experimental">実験的な GPU サポート（PanVK）：GPU で iOS を描画できます。</string>
