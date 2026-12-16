@@ -74,7 +74,7 @@ final class Kernel {
             throw new IOException(c.getString(R.string.settings_delete_system_installing));
         // Safe mode draws on the CPU: a way around a GPU setting that went wrong, not a way
         // to run iOS where the GPU cannot draw for it.
-        if (!Gpu.cpuAllowed(home(c)) && Gpu.probe(c).cpuRendering())
+        if (!Gpu.cpuAllowed(c, home(c)) && Gpu.probe(c).cpuRendering())
             throw new IOException(c.getString(R.string.gpu_required));
         offline(c);
         return boot(c, true);
@@ -174,10 +174,11 @@ final class Kernel {
         }
         java.util.List<String> gpu = safe ? java.util.Collections.emptyList() : Gpu.start(c, home, display, camera);
         boolean cpuDisplay = gpu.isEmpty() || gpu.contains("--gpu-only");
-        if (cpuDisplay && !safe && program.isEmpty() && !Gpu.cpuAllowed(home)
+        if (cpuDisplay && !safe && program.isEmpty() && !Gpu.cpuAllowed(c, home)
                 && !BootStats.requestsGpu(withProgram(extra))) {
-            // No boot drawn on the CPU but a developer's (Gpu.cpuAllowed): the app says why
-            // iOS did not start. Not an exit to report: nothing was started.
+            // No boot drawn on the CPU that was not chosen (Gpu.cpuAllowed): the app says why
+            // iOS did not start, and opens the guide's GPU step, where it can be. Not an
+            // exit to report: nothing was started.
             synchronized (boot) { boot.failed = true; }
             gpuRequired = true;
             Log.e(TAG, "the GPU cannot draw for " + device.system + " (files/gpu-host.log): not started");

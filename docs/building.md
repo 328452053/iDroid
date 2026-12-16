@@ -85,8 +85,7 @@ Marker files in the app's `files/` directory (useful during development):
 | --- | --- |
 | `files/setup-by-script` | Written by `demo.sh`; skips the first-run setup guide and boots directly |
 | `files/setup-ignore-space` | Allows the first-run guide to proceed without the required free storage check |
-| `files/no-gpu` | Forces CPU rendering even on a GPU-capable build/device (development only) |
-| `files/allow-cpu` | Development only (beside the guest's root: `files/pad/allow-cpu` and so on for the other devices): lets the app boot iOS on the CPU where the GPU host does not start, and keeps the wallpaper-only host. Without it (or `no-gpu`) such a boot is refused |
+| `files/no-gpu` | Forces CPU rendering even on a GPU-capable build/device |
 
 ## Host-side firmware files (`work/`)
 
