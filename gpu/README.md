@@ -111,8 +111,9 @@ Where the host does not start (no GPU the library takes, a package built without
 `build/gpu`), the app does not boot iOS: the setup guide stops at its GPU step, and a system
 installed by an earlier version stays in place but says why it did not start. Drawn on the CPU
 iOS is too slow to use, and read as a bug of iDroid's to those it was offered to. For
-development an empty file `allow-cpu` in the app's `files` directory
-(`adb shell run-as dev.idroid.panel touch files/allow-cpu`) boots iOS on the CPU as before
+development an empty file `allow-cpu` beside the guest's root (`files/` for the iPhone:
+`adb shell run-as dev.idroid.panel touch files/allow-cpu`; `files/pad/`, `files/watch/` and
+`files/mac/` for the others) boots iOS on the CPU as before
 and keeps the host that serves the wallpapers and the camera alone; an empty file `no-gpu`
 leaves the host out on purpose. `scripts/boot-gpu.sh --sw` and the `shell` target do not go
 through the app and are not affected. Safe mode still draws on the CPU, on a device whose GPU

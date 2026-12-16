@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="gpu_required">iOS 需要能为它绘制的 GPU，这台设备的 GPU 不行。已安装的内容会保留。</string>
+    <string name="gpu_unsupported">GPU 无法为 iOS 绘制：不支持这台设备。</string>
     <string name="gpu_required_android">iOS 需要硬件渲染，而硬件渲染需要 Android 11 或更新版本。不支持这台设备。</string>
     <string name="gpu_required_build">这个版本的 App 不带 GPU 支持：iOS 无法启动。</string>
     <string name="gpu_required_report">iOS 不再用处理器绘制：那样太慢，无法正常使用。反馈这台设备的 GPU 时，请复制下面的详情。</string>

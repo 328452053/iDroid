@@ -188,6 +188,14 @@ public final class SetupActivity extends Activity {
         // 解包已经占用空间，返回向导时直接显示进度，不再要求第二份安装空间。
         shownCleaning = DownloadService.cleaning();
         if (DownloadService.running() && !shownCleaning) step = Step.FIRMWARE;
+        // No firmware is fetched for a device iOS would not start on: a guide opened at the
+        // firmware's step (Settings, after a system is deleted) has the GPU answer first,
+        // and comes back here where it can draw.
+        if (step == Step.FIRMWARE && !shownCleaning && !DownloadService.running() && !Kernel.hasFirmware(this)
+                && !cpuAllowed() && !Boolean.FALSE.equals(cpuRendering())) {
+            step = Step.GPU;
+            firmwareNext = true;
+        }
         java.util.List<Step> steps = steps();
         int n = steps.indexOf(step), of = steps.size() - 1;
         stepLabel.setText(n <= 0 ? "" : getString(R.string.setup_step, n, of));
@@ -430,6 +438,18 @@ public final class SetupActivity extends Activity {
         return gpu.cpuRendering();
     }
 
+    /** The GPU step was come to from the firmware's, which is gone back to once the GPU can draw. */
+    private boolean firmwareNext;
+
+    /**
+     * On a step that goes no further: a download from before can be given up from here, as
+     * the firmware's step, which this one keeps the user from, would let it.
+     */
+    private void offerCancelDownload() {
+        if (!DownloadService.running() && !Kernel.hasFirmware(this) && FirmwareDownload.have(this) > 0)
+            button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
+    }
+
     /** Drawing on the CPU is a developer's (Gpu.cpuAllowed): the guide stops at the GPU step otherwise. */
     private boolean cpuAllowed() {
         return Gpu.cpuAllowed(Kernel.home(this));
@@ -465,6 +485,7 @@ public final class SetupActivity extends Activity {
                 if (Device.current(this) == Device.PHONE) text(body, getString(R.string.gpu_camera_unavailable), 14, GREY);
             } else {
                 item(R.string.gpu_title, getString(R.string.gpu_required_android), RED);
+                offerCancelDownload();
                 next.setEnabled(false);
             }
             return;
@@ -483,7 +504,12 @@ public final class SetupActivity extends Activity {
         // Drawn on the CPU iOS is too slow to use: the guide ends here, with what the host
         // said for a report of this device's GPU.
         boolean blocked = gpu.cpuRendering() && !allowed;
-        int what = blocked ? (gpu == Gpu.Probe.NO_HOST ? R.string.gpu_required_build : R.string.gpu_required)
+        if (firmwareNext && !blocked) {
+            firmwareNext = false;
+            go(Step.FIRMWARE);
+            return;
+        }
+        int what = blocked ? (gpu == Gpu.Probe.NO_HOST ? R.string.gpu_required_build : R.string.gpu_unsupported)
                 : gpu == Gpu.Probe.YES ? R.string.gpu_ok
                 : gpu == Gpu.Probe.EXPERIMENTAL ? R.string.gpu_experimental
                 : gpu == Gpu.Probe.APPS ? appsMsg
@@ -504,7 +530,10 @@ public final class SetupActivity extends Activity {
                 copy.setText(R.string.phantom_copied);
             });
         }
-        if (blocked) next.setEnabled(false);
+        if (blocked) {
+            offerCancelDownload();
+            next.setEnabled(false);
+        }
     }
 
     private void background() {
