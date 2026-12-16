@@ -406,6 +406,24 @@ public final class SetupActivity extends Activity {
         return java.util.Arrays.asList(Step.values());
     }
 
+    /** Whether iOS will draw on the CPU; null while the GPU has not answered for this device. */
+    private Boolean cpuRendering() {
+        if (gpu == null || gpuFor != Device.current(this)) return null;
+        return gpu.cpuRendering();
+    }
+
+    /** The GPU step was come to from the firmware's, which is gone back to once the GPU can draw. */
+    private boolean firmwareNext;
+
+    /**
+     * On a step that goes no further: a download from before can be given up from here, as
+     * the firmware's step, which this one keeps the user from, would let it.
+     */
+    private void offerCancelDownload() {
+        if (!DownloadService.running() && !Kernel.hasFirmware(this) && FirmwareDownload.have(this) > 0)
+            button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
+    }
+
     /**
      * The guide was opened because a boot was refused for want of a GPU (GPU_STEP): the GPU
      * step offers the choice then whatever the probe answers now, which starts the host
