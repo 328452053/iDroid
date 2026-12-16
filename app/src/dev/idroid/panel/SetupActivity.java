@@ -37,7 +37,7 @@ import java.util.Locale;
  * like. MainActivity opens it while Setup.needed says so.
  */
 public final class SetupActivity extends Activity {
-    private enum Step { WELCOME, DEVICE, GPU, BACKGROUND, FIRMWARE, NOTICE, FIRST_BOOT }
+    private enum Step { WELCOME, DEVICE, GPU, BACKGROUND, FIRMWARE, FIRST_BOOT }
 
     /** An extra: the guide starts at the firmware step (a device whose system Settings deleted). */
     static final String FIRMWARE_STEP = "dev.idroid.panel.setup.FIRMWARE";
@@ -124,7 +124,7 @@ public final class SetupActivity extends Activity {
             step = getIntent().getBooleanExtra(FIRMWARE_STEP, false) ? Step.FIRMWARE : Step.DEVICE;
         else if (DownloadService.running() || getIntent().getBooleanExtra(FIRMWARE_STEP, false)) step = Step.FIRMWARE;
         else if (Kernel.hasFirmware(this) && Setup.phantom(this) == Setup.Phantom.ON) step = Step.BACKGROUND;
-        else if (getIntent().getBooleanExtra(GPU_STEP, false)) step = Step.GPU;
+        else if (bootRefused()) step = Step.GPU;
         else if (Setup.needsMacGuide(this)) step = Step.FIRST_BOOT;
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
     }
@@ -221,9 +221,6 @@ public final class SetupActivity extends Activity {
             case GPU: gpu(); break;
             case BACKGROUND: background(); break;
             case FIRMWARE: firmware(); break;
-            case NOTICE:
-                if (!noticeApplies()) { go(Step.FIRST_BOOT); return; }
-                notice(); break;
             case FIRST_BOOT: firstBoot(); break;
         }
         next.setAlpha(next.isEnabled() ? 1 : 0.4f);
@@ -389,12 +386,7 @@ public final class SetupActivity extends Activity {
         return sold >= 8 || (sold == 6 && Device.current(this) == Device.PHONE);
     }
 
-    /** Below the 8 GB the guide recommends. 6 GB is supported on the iPhone: the notice's reason, not the step's. */
-    private boolean memoryBelowRecommended() {
-        return soldMemory() < 8;
-    }
-
-    /** The device step's memory line, the same words on the notice. */
+    /** The device step's memory line. */
     private String memoryText() {
         int sold = soldMemory();
         String size = sold + " GB";
@@ -410,42 +402,17 @@ public final class SetupActivity extends Activity {
         item(R.string.device_memory, memoryText(), memoryOk() ? GREEN : AMBER);
     }
 
-    /**
-     * The steps this device's guide has: the notice before the start only where it has
-     * something to say (noticeApplies).
-     */
     private java.util.List<Step> steps() {
-        java.util.List<Step> steps = new java.util.ArrayList<>(java.util.Arrays.asList(Step.values()));
-        if (!noticeApplies()) steps.remove(Step.NOTICE);
-        return steps;
+        return java.util.Arrays.asList(Step.values());
     }
 
     /**
-     * Whether the step before iOS starts has something to say: memory below what the guide
-     * recommends. Not iOS drawn on the CPU: that was chosen at the GPU step, whose dialog
-     * said what to expect (chooseCpu), and is not said twice.
+     * The guide was opened because a boot was refused for want of a GPU (GPU_STEP): the GPU
+     * step offers the choice then whatever the probe answers now, which starts the host
+     * without all a boot needs of it.
      */
-    private boolean noticeApplies() {
-        if (!Device.current(this).ios()) return false;  // the phone's and the iPad's guide
-        return memoryBelowRecommended();
-    }
-
-    /** Whether iOS will draw on the CPU; null while the GPU has not answered for this device. */
-    private Boolean cpuRendering() {
-        if (gpu == null || gpuFor != Device.current(this)) return null;
-        return gpu.cpuRendering();
-    }
-
-    /** The GPU step was come to from the firmware's, which is gone back to once the GPU can draw. */
-    private boolean firmwareNext;
-
-    /**
-     * On a step that goes no further: a download from before can be given up from here, as
-     * the firmware's step, which this one keeps the user from, would let it.
-     */
-    private void offerCancelDownload() {
-        if (!DownloadService.running() && !Kernel.hasFirmware(this) && FirmwareDownload.have(this) > 0)
-            button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
+    private boolean bootRefused() {
+        return getIntent().getBooleanExtra(GPU_STEP, false);
     }
 
     /** CPU rendering was chosen (Gpu.cpuAllowed): the guide stops at the GPU step otherwise. */
@@ -543,7 +510,7 @@ public final class SetupActivity extends Activity {
         int servicesMsg = Device.current(this) == Device.PAD ? R.string.gpu_pad_services : R.string.gpu_services;
         // A device whose GPU cannot draw for iOS is not supported: the guide ends here, with
         // what the host said for a report of the GPU, unless CPU rendering is chosen.
-        boolean blocked = gpu.cpuRendering() && !allowed;
+        boolean blocked = (gpu.cpuRendering() || bootRefused()) && !allowed;
         if (firmwareNext && !blocked) {
             firmwareNext = false;
             go(Step.FIRMWARE);
@@ -837,59 +804,6 @@ public final class SetupActivity extends Activity {
         }
         progressDetail.setText(detail);
         progressDetail.setTextColor(color);
-    }
-
-    /**
-     * The step before the start, where this device is below what iDroid recommends: less
-     * memory than the guide asks for. One framed card, its head the warning and its row what
-     * to expect, so that apps closing reads as this device's behaviour rather than as a bug.
-     */
-    private void notice() {
-        title.setText(words(getText(R.string.notice_title)));
-        LinearLayout card = ui.card(body, null, AMBER);
-        noticeHead(card);
-        ui.noteRow(card, getString(R.string.device_memory),
-                getString(R.string.notice_memory, soldMemory() + " GB"));
-        ui.footer(card, getText(R.string.notice_expected));
-        next.setText(getString(R.string.notice_continue));
-    }
-
-    /**
-     * The notice card's head: the mark above what the device is below and what that means,
-     * all on the left edge the card's rows share. The badge is round, so it reads as an icon
-     * rather than a character in a column of its own.
-     */
-    private void noticeHead(LinearLayout card) {
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.VERTICAL);
-        head.setPadding(dp(16), dp(16), dp(16), dp(14));
-        TextView mark = new TextView(this);
-        mark.setText("!");
-        mark.setTextColor(AMBER);
-        mark.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        mark.setTypeface(Typeface.DEFAULT_BOLD);
-        mark.setGravity(Gravity.CENTER);
-        GradientDrawable badge = new GradientDrawable();
-        badge.setShape(GradientDrawable.OVAL);
-        badge.setColor(Color.argb(0x24, Color.red(AMBER), Color.green(AMBER), Color.blue(AMBER)));
-        mark.setBackground(badge);
-        int size = dp(36);
-        head.addView(mark, new LinearLayout.LayoutParams(size, size));
-        TextView t = new TextView(this);
-        t.setText(words(getText(R.string.notice_banner_title)));
-        t.setTextColor(WHITE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(10), 0, 0);
-        head.addView(t);
-        TextView b = new TextView(this);
-        b.setText(words(getText(R.string.notice_banner_body)));
-        b.setTextColor(GREY);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        b.setLineSpacing(0, 1.2f);
-        b.setPadding(0, dp(4), 0, 0);
-        head.addView(b);
-        card.addView(head);
     }
 
     private void firstBoot() {

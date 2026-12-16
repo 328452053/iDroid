@@ -809,14 +809,13 @@ public final class MainActivity extends Activity {
                     if (!startLink.stopped()) homeReady.start();
                 }
             }
-            if (state == Kernel.State.FAILED)
+            if (state == Kernel.State.FAILED) {
                 panel.setStatus(Device.current(app).words(app.getString(R.string.status_failed)).toString(),
                         Kernel.gpuRequired() ? Device.current(app).words(app.getString(R.string.gpu_required)).toString()
                                 : app.getString(R.string.status_failed_detail));
-            if (state == Kernel.State.FAILED && Kernel.gpuRequired()) {
                 // The guide's GPU step says what the device lacks, and is where CPU rendering
                 // can be chosen: a system installed by a version that drew on the CPU unasked.
-                runOnUiThread(() -> {
+                if (Kernel.gpuRequired()) runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     startActivity(new android.content.Intent(app, SetupActivity.class).putExtra(SetupActivity.GPU_STEP, true)
                             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
