@@ -166,8 +166,8 @@ presenting each swap's surface via `AHardwareBuffer` straight to the app's layer
 copy, at the screen's refresh rate. When the APK is built after `scripts/gpu-sources.sh` and
 `scripts/build-gpu.sh`, the app carries `libgpuhost.so`, `libreims_vgpu.so`,
 `libreims_vgpu_compile.so`, and `reims-graphics.bundle` and starts `gpu-host` automatically
-(`Gpu.java`). Where the host does not start, the app does not boot iOS: CPU rendering is for
-development only (`files/allow-cpu` or `files/no-gpu`, `Gpu.cpuAllowed`).
+(`Gpu.java`). Where the host does not start, the app boots iOS on the CPU only if the user
+chose CPU rendering in the setup guide (`Gpu.cpuAllowed`).
 
 See [gpu/README.md](../gpu/README.md) for the GPU architecture, build/test instructions, and
 benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep dives.

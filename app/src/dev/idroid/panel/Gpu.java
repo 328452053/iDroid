@@ -119,15 +119,27 @@ final class Gpu {
         }
     }
 
+    /** The user's choice to have iOS drawn on the CPU where the GPU cannot draw for it. */
+    private static final String CPU_PREF = "cpu_rendering";
+
+    static boolean cpuChosen(Context c) {
+        return c.getSharedPreferences("panel", Context.MODE_PRIVATE).getBoolean(CPU_PREF, false);
+    }
+
+    static void chooseCpu(Context c, boolean on) {
+        c.getSharedPreferences("panel", Context.MODE_PRIVATE).edit().putBoolean(CPU_PREF, on).apply();
+    }
+
     /**
-     * Drawing iOS on the CPU is for development alone: too slow to use, it read as a bug of
-     * iDroid's to those it was offered to. An empty file beside the root allows it, which
-     * only a developer can put there (adb shell run-as): allow-cpu, where the GPU cannot draw
-     * for iOS, or no-gpu, which leaves the GPU out on purpose. Without one, a boot the GPU
-     * does not draw does not start (Kernel.boot) and the guide stops at its GPU step.
+     * Drawn on the CPU iOS is slow, and where that was what a device got without asking, it
+     * read as a bug of iDroid's. So a device whose GPU cannot draw for iOS is not supported:
+     * the guide stops at its GPU step and a boot does not start (Kernel.boot), unless the
+     * user chose CPU rendering there, told what to expect (SetupActivity.chooseCpu; Settings
+     * turns it off again). For development an empty file no-gpu beside the root leaves the
+     * GPU out on purpose.
      */
-    static boolean cpuAllowed(File home) {
-        return new File(home, "allow-cpu").exists() || new File(home, "no-gpu").exists();
+    static boolean cpuAllowed(Context c, File home) {
+        return cpuChosen(c) || new File(home, "no-gpu").exists();
     }
 
     /**
@@ -308,7 +320,7 @@ final class Gpu {
     private static List<Attempt> attempts(Context c, File home, Device device) {
         boolean shim = new File(c.getApplicationInfo().nativeLibraryDir, SHIM).isFile();
         boolean appsOnly = device != Device.MAC && new File(home, "gpu-apps-only").exists();
-        return attempts(device, drivers(c, home), shim, appsOnly, cpuAllowed(home));
+        return attempts(device, drivers(c, home), shim, appsOnly, cpuAllowed(c, home));
     }
 
     /** Without the attempts that leave iOS drawn on the CPU (a host for the wallpapers alone), unless allowed. */

@@ -150,9 +150,10 @@ Choose one. Closing categories close only when your confidence is `high`, so res
   report is about. `high` only when the logs or the stated hardware show the missing
   requirement (the CPU check, the kernel, or `gpu-probe.log` refusing the GPU) **and**
   the complaint is what the requirement explains: a GPU refused stops the setup guide
-  at its GPU step and iOS does not start (versions before this drew on the processor,
-  where slowness and missing blur or Liquid Glass were expected); iOS failing to start
-  for another reason is not, and stays `bug` or `needs_info`.
+  at its GPU step, and iOS is drawn on the processor only where the user chose that
+  there (versions before this did so unasked), so slowness and missing blur or Liquid
+  Glass are expected; iOS failing to start after that choice is not, and stays `bug`
+  or `needs_info`.
 - `feature_request`: asks for something new (a feature, a setting, support for a GPU or
   device) rather than reporting a failure. Such requests belong in Discussions.
 - `question`: asks how to use iDroid or whether something works, without a failure to

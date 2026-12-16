@@ -77,11 +77,12 @@ Processors without `paca`/`pacg` (such as the Dimensity 9500): #68 removed that 
 
 ## GPU
 
-iOS needs hardware rendering: where the GPU cannot draw for it, the setup guide stops at its
-GPU step and iOS does not start. Earlier versions drew on the CPU there, which was too slow to
-use; that path is now for development only ([gpu/README.md](gpu/README.md)).
+A device whose GPU cannot draw for iOS is not supported: the setup guide stops at its GPU
+step. CPU rendering can be chosen there. It is slow: animations and scrolling stutter, and
+some screens and apps do not draw correctly. That is expected, and reports of it are not
+looked into. Earlier versions drew on the CPU there without asking.
 
-Android 10 is not supported: the GPU host and its Vulkan library need Android 11 or
+Android 10 is among those devices: the GPU host and its Vulkan library need Android 11 or
 later, independent of the Linux kernel version.
 
 | GPU | State |

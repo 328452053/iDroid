@@ -41,6 +41,8 @@ public final class SetupActivity extends Activity {
 
     /** An extra: the guide starts at the firmware step (a device whose system Settings deleted). */
     static final String FIRMWARE_STEP = "dev.idroid.panel.setup.FIRMWARE";
+    /** Opens at the GPU step: a boot was refused there being no GPU to draw it (Kernel.gpuRequired). */
+    static final String GPU_STEP = "dev.idroid.panel.setup.GPU";
 
     private Ui ui;
     private int WHITE, GREY, GREEN, BLUE, AMBER, RED, CARD;  // the palette (Ui), under the names the code reads
@@ -122,6 +124,7 @@ public final class SetupActivity extends Activity {
             step = getIntent().getBooleanExtra(FIRMWARE_STEP, false) ? Step.FIRMWARE : Step.DEVICE;
         else if (DownloadService.running() || getIntent().getBooleanExtra(FIRMWARE_STEP, false)) step = Step.FIRMWARE;
         else if (Kernel.hasFirmware(this) && Setup.phantom(this) == Setup.Phantom.ON) step = Step.BACKGROUND;
+        else if (getIntent().getBooleanExtra(GPU_STEP, false)) step = Step.GPU;
         else if (Setup.needsMacGuide(this)) step = Step.FIRST_BOOT;
         UpdateCheck.onLaunch(this);  // a newer release on GitHub: offered in a dialog
     }
@@ -450,9 +453,50 @@ public final class SetupActivity extends Activity {
             button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
     }
 
-    /** Drawing on the CPU is a developer's (Gpu.cpuAllowed): the guide stops at the GPU step otherwise. */
+    /** CPU rendering was chosen (Gpu.cpuAllowed): the guide stops at the GPU step otherwise. */
     private boolean cpuAllowed() {
-        return Gpu.cpuAllowed(Kernel.home(this));
+        return Gpu.cpuAllowed(this, Kernel.home(this));
+    }
+
+    /** Seconds before CPU rendering can be confirmed: the time its dialog takes to read. */
+    private static final int CPU_CONFIRM_SECONDS = 8;
+
+    /**
+     * The way past a GPU that cannot draw for iOS, for who knows what it means: asked for,
+     * not offered, and confirmed only after the time it takes to read what to expect, so
+     * that the stutter that follows is known for the device's and not taken for a bug.
+     */
+    private void chooseCpu() {
+        android.app.AlertDialog dialog = Dialogs.builder(this)
+                .setTitle(R.string.gpu_cpu_title)
+                .setMessage(words(getText(R.string.gpu_cpu_detail)))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.gpu_cpu_confirm, (d, which) -> {
+                    Gpu.chooseCpu(this, true);
+                    if (!probing) gpu = null;  // asked again: a host for the wallpapers alone now counts
+                    render();
+                })
+                .show();
+        Dialogs.danger(dialog);
+        Button confirm = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+        confirm.setEnabled(false);
+        confirm.setAlpha(0.4f);
+        new Runnable() {
+            int left = CPU_CONFIRM_SECONDS;
+
+            @Override
+            public void run() {
+                if (!dialog.isShowing()) return;
+                if (left == 0) {
+                    confirm.setText(R.string.gpu_cpu_confirm);
+                    confirm.setEnabled(true);
+                    confirm.setAlpha(1);
+                    return;
+                }
+                confirm.setText(getString(R.string.gpu_cpu_wait, left--));
+                main.postDelayed(this, 1000);
+            }
+        }.run();
     }
 
     /** Asks the GPU for its answer, as the GPU step does, where it has not been asked for this device. */
@@ -486,6 +530,7 @@ public final class SetupActivity extends Activity {
             } else {
                 item(R.string.gpu_title, getString(R.string.gpu_required_android), RED);
                 offerCancelDownload();
+                flat(button(body, getString(R.string.gpu_cpu_anyway), v -> chooseCpu()));
                 next.setEnabled(false);
             }
             return;
@@ -501,8 +546,8 @@ public final class SetupActivity extends Activity {
         }
         int appsMsg = Device.current(this) == Device.WATCH ? R.string.gpu_apps : R.string.gpu_apps_device;
         int servicesMsg = Device.current(this) == Device.PAD ? R.string.gpu_pad_services : R.string.gpu_services;
-        // Drawn on the CPU iOS is too slow to use: the guide ends here, with what the host
-        // said for a report of this device's GPU.
+        // A device whose GPU cannot draw for iOS is not supported: the guide ends here, with
+        // what the host said for a report of the GPU, unless CPU rendering is chosen.
         boolean blocked = gpu.cpuRendering() && !allowed;
         if (firmwareNext && !blocked) {
             firmwareNext = false;
@@ -532,6 +577,7 @@ public final class SetupActivity extends Activity {
         }
         if (blocked) {
             offerCancelDownload();
+            flat(button(body, getString(R.string.gpu_cpu_anyway), v -> chooseCpu()));
             next.setEnabled(false);
         }
     }
