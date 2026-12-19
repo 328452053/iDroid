@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Opt-in SpringBoard experiment. Private selectors and their signatures are
-// from the Objective-C metadata in QuartzCore and SpringBoardHome (24B156).
+// Opt-in UIKit experiment. Private selectors and their signatures are from
+// the Objective-C metadata in UIKitCore, QuartzCore and SpringBoardHome (24B156).
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
@@ -13,30 +13,45 @@
 static unsigned (*startFrame)(id, SEL, int, double, double);
 static void (*setDeadline)(id, SEL, double);
 static void (*setTime)(id, SEL, double);
+static double (*earlyWakeupOffset)(id, SEL);
+static double (*expectedWakeup)(id, SEL, double, unsigned);
+static void (*handlePan)(UIScrollView *, SEL, UIPanGestureRecognizer *);
 static void (*didScroll)(id, SEL, UIScrollView *);
 static void (*setVisibility)(id, SEL, NSUInteger);
 static Class rootFolder, iconModel;
 static SEL visibilitySelector;
 
-// Main thread only. The observer is passive and follows the actual Home
-// scroll view, so there is no window guessing, polling or forced refresh.
-static __weak UIScrollView *home;
+// One main-thread transaction can cover several views. The first active
+// pan owns the plan. Never carry a plan across windows or between pans.
+static __weak UIScrollView *tracked;
+static __weak UIWindow *trackedWindow;
 static UIUpdateLink *updates;
 static FramePlan plan;
-static BOOL dispatching, inScroll, nested;
+static BOOL dispatching, inScroll, nested, inactive;
 
 // SpringBoard can keep isDragging set during the snap after a cancelled
 // pan. The gesture ends before that animation starts.
 static BOOL trackingPan(UIScrollView *view) {
-  if (!view.isDragging || !view.window) return NO;
+  if (inactive || !view.isDragging || !view.window || view.isZooming) return NO;
   UIGestureRecognizerState state = view.panGestureRecognizer.state;
   return state == UIGestureRecognizerStateBegan || state == UIGestureRecognizerStateChanged;
 }
 
+static BOOL stillTracking(void) {
+  UIScrollView *view = tracked;
+  return trackingPan(view) && view.window == trackedWindow;
+}
+
+static void stopObserving(void);
+
 static unsigned beginFrame(id object, SEL cmd, int reason, double model, double deadline) {
-  if (!pthread_main_np() || !updates.enabled)
+  if (!pthread_main_np() || !updates || nested || plan.committing)
     return startFrame(object, cmd, reason, model, deadline);
-  double shift = startPlan(&plan, reason, model, deadline, CACurrentMediaTime(), trackingPan(home));
+  if (!stillTracking()) {
+    stopObserving();
+    return startFrame(object, cmd, reason, model, deadline);
+  }
+  double shift = startPlan(&plan, reason, model, deadline, CACurrentMediaTime());
   return startFrame(object, cmd, reason, model - shift, deadline - shift);
 }
 
@@ -46,6 +61,16 @@ static void deadlineForUpdate(id object, SEL cmd, double value) {
 
 static void timeForCommit(id object, SEL cmd, double value) {
   setTime(object, cmd, pthread_main_np() ? commitTime(&plan, value) : value);
+}
+
+static double leadForDispatch(id object, SEL cmd) {
+  double normal = earlyWakeupOffset(object, cmd);
+  return pthread_main_np() ? wakeupLead(&plan, normal) : normal;
+}
+
+static double wakeForDisplay(id object, SEL cmd, double deadline, unsigned display) {
+  double value = expectedWakeup(object, cmd, deadline, display);
+  return pthread_main_np() ? scheduledWake(&plan, deadline, display, value) : value;
 }
 
 // On 24B156 the expensive Home transitions were 3 -> 2 as the widget
@@ -96,7 +121,7 @@ static void releaseWidgets(BOOL all) {
     IconView *icon = held[i].view;
     id model = held[i].model;
     BOOL valid = icon && model && icon.icon == model && icon.contentVisibility == kShowing;
-    enum Position where = valid ? position(icon, home) : Outside;
+    enum Position where = valid ? position(icon, tracked) : Outside;
     if (!all && where == Nearby && !icon.isEditing) {
       ++i;
       continue;
@@ -118,7 +143,7 @@ static void visibilityChanged(IconView *icon, SEL cmd, NSUInteger value) {
       icon.contentVisibility == kShowing && !icon.isEditing) {
     id<HomeIcon> model = icon.icon;
     if ([model isKindOfClass:iconModel] && (model.isWidgetIcon || model.isWidgetStackIcon) &&
-        position(icon, home) == Nearby) {
+        position(icon, tracked) == Nearby) {
       held[heldCount++] = (Widget){icon, model};
       return;
     }
@@ -138,24 +163,36 @@ static void endCallbacks(void) {
   [CATransaction commit];
 }
 
-static void observe(UIScrollView *view) {
+static void stopObserving(void) {
+  // Let this update close its own child and flush its original parent.
+  if (nested || plan.committing) return;
   updates.enabled = NO;
-  releaseWidgets(YES);
-  home = view;
+  updates = nil;
   plan = (FramePlan){0};
+  dispatching = NO;
+  releaseWidgets(YES);
+  tracked = nil;
+  trackedWindow = nil;
+}
+
+static void observe(UIScrollView *view) {
+  tracked = view;
+  trackedWindow = view.window;
   updates = [UIUpdateLink updateLinkForView:view];
   // A replaced link can still finish its current update. Only the link
   // for the current scroll view may change the plan or close a transaction.
   [updates addActionToPhase:UIUpdateActionPhase.beforeEventDispatch
                     handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
     if (link != updates) return;
-    dispatching = plan.shift > 0 && sameUpdate(info);
+    if (sameUpdate(info)) plan.dispatch = CACurrentMediaTime();
+    else plan = (FramePlan){0};
+    dispatching = plan.shift > 0 && plan.dispatch > 0;
   }];
   [updates addActionToPhase:UIUpdateActionPhase.beforeCADisplayLinkDispatch
                     handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
     if (link != updates) return;
     dispatching = NO;
-    if (!plan.shift || nested || !sameUpdate(info)) return;
+    if (!plan.shift || !plan.dispatch || nested || !sameUpdate(info)) return;
     // Ensure a parent exists even if the input event did not edit a layer.
     // A DisplayLink's automatic commit constraint stays with the child.
     // Its layer edits still leave with the parent's single UIKit flush.
@@ -171,34 +208,42 @@ static void observe(UIScrollView *view) {
                     handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
     if (link != updates) return;
     endCallbacks();
-    plan.committing = sameUpdate(info);
+    plan.committing = plan.dispatch > 0 && sameUpdate(info);
     plan.sawDeadline = NO;
   }];
   [updates addActionToPhase:UIUpdateActionPhase.afterCATransactionCommit
-                    handler:^(UIUpdateLink *link, __unused UIUpdateInfo *info) {
-    if (link == updates) plan.committing = NO;
+                    handler:^(UIUpdateLink *link, UIUpdateInfo *info) {
+    if (link != updates) return;
+    if (plan.committing && sameUpdate(info)) finishPlan(&plan, CACurrentMediaTime());
+    plan.committing = NO;
   }];
   [updates addActionToPhase:UIUpdateActionPhase.afterUpdateComplete
                     handler:^(UIUpdateLink *link, __unused UIUpdateInfo *info) {
     if (link != updates) return;
     plan.committing = dispatching = NO;
     endCallbacks();
-    BOOL tracking = trackingPan(home);
-    releaseWidgets(!tracking || !plan.shift);
-    if (!tracking) {
-      plan = (FramePlan){0};
-      updates.enabled = NO;
-    }
+    if (stillTracking()) releaseWidgets(!plan.shift);
+    else stopObserving();
   }];
   updates.enabled = YES;
 }
 
+static void pan(UIScrollView *view, SEL cmd, UIPanGestureRecognizer *gesture) {
+  handlePan(view, cmd, gesture);
+  if (!pthread_main_np() || nested || plan.committing || dispatching ||
+      gesture != view.panGestureRecognizer || !trackingPan(view)) return;
+  if (updates) {
+    if (stillTracking()) return;
+    stopObserving();
+  }
+  observe(view);
+}
+
 static void scroll(id folder, SEL cmd, UIScrollView *view) {
-  if (!pthread_main_np() || ![folder isKindOfClass:rootFolder] || inScroll || !trackingPan(view))
+  if (!pthread_main_np() || !dispatching || inScroll || view != tracked ||
+      ![folder isKindOfClass:rootFolder] || !stillTracking())
     return didScroll(folder, cmd, view);
-  if (view != home && !nested) observe(view);
-  if (view == home && !updates.enabled) updates.enabled = YES;
-  inScroll = view == home && dispatching;
+  inScroll = YES;
   didScroll(folder, cmd, view);
   inScroll = NO;
 }
@@ -220,42 +265,62 @@ static Method checked(Class cls, SEL selector, const char *signature) {
   return m;
 }
 
-static void install(void) {
-  Class transaction = object_getClass(CATransaction.class);
+static void installWidgetHooks(void) {
   Class icon = objc_lookUpClass("SBIconView");
   rootFolder = objc_lookUpClass("SBRootFolderView");
   visibilitySelector = sel_registerName("setContentVisibility:");
-  SEL start = sel_registerName("startFrameWithReason:beginTime:commitDeadline:");
-  Method begin = checked(transaction, start, "I@:idd");
-  Method deadline = checked(transaction, sel_registerName("setUpdateDeadline:"), "v@:d");
-  Method commit = checked(transaction, sel_registerName("setCommitTime:"), "v@:d");
   Method move = checked(objc_lookUpClass("SBFolderView"), @selector(scrollViewDidScroll:), "v@:@");
   Method visible = checked(icon, visibilitySelector, "v@:Q");
   iconModel = objc_lookUpClass("SBIcon");
-  if (!rootFolder || ![icon isSubclassOfClass:UIView.class] || !begin || !deadline ||
-      !commit || !move || !visible || !checked(icon, @selector(icon), "@@:") ||
+  if (!rootFolder || ![icon isSubclassOfClass:UIView.class] || !move ||
+      !visible || !checked(icon, @selector(icon), "@@:") ||
       !checked(icon, @selector(contentVisibility), "Q@:") ||
       !checked(icon, @selector(isEditing), "B@:") ||
       !checked(iconModel, @selector(isWidgetIcon), "B@:") ||
       !checked(iconModel, @selector(isWidgetStackIcon), "B@:")) return;
+  didScroll = (void *)method_getImplementation(move);
+  setVisibility = (void *)method_getImplementation(visible);
+  method_setImplementation(move, (IMP)scroll);
+  method_setImplementation(visible, (IMP)visibilityChanged);
+}
+
+static void install(void) {
+  Class transaction = object_getClass(CATransaction.class);
+  SEL start = sel_registerName("startFrameWithReason:beginTime:commitDeadline:");
+  Method begin = checked(transaction, start, "I@:idd");
+  Method deadline = checked(transaction, sel_registerName("setUpdateDeadline:"), "v@:d");
+  Method commit = checked(transaction, sel_registerName("setCommitTime:"), "v@:d");
+  Method drag = checked(UIScrollView.class, sel_registerName("handlePan:"), "v@:@");
+  Class displayLink = object_getClass(CADisplayLink.class);
+  Method offset = checked(displayLink, sel_registerName("earlyWakeupOffset"), "d@:");
+  SEL wake = sel_registerName("expectedWakeupBeforeCommitDeadline:forDisplayWithId:");
+  Method expected = checked(displayLink, wake, "d@:dI");
+  if (!drag || !begin || !deadline || !commit || !offset || !expected) return;
   startFrame = (void *)method_getImplementation(begin);
   setDeadline = (void *)method_getImplementation(deadline);
   setTime = (void *)method_getImplementation(commit);
-  didScroll = (void *)method_getImplementation(move);
-  setVisibility = (void *)method_getImplementation(visible);
+  handlePan = (void *)method_getImplementation(drag);
+  earlyWakeupOffset = (void *)method_getImplementation(offset);
+  expectedWakeup = (void *)method_getImplementation(expected);
+  method_setImplementation(expected, (IMP)wakeForDisplay);
+  method_setImplementation(offset, (IMP)leadForDispatch);
   method_setImplementation(begin, (IMP)beginFrame);
   method_setImplementation(deadline, (IMP)deadlineForUpdate);
   method_setImplementation(commit, (IMP)timeForCommit);
-  method_setImplementation(move, (IMP)scroll);
-  method_setImplementation(visible, (IMP)visibilityChanged);
+  method_setImplementation(drag, (IMP)pan);
+  if (!strcmp(getprogname(), "SpringBoard")) installWidgetHooks();
   [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification
       object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
-    releaseWidgets(YES);
+    inactive = YES;
+    stopObserving();
+  }];
+  [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
+      object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+    inactive = NO;
   }];
 }
 
-__attribute__((constructor)) static void homeFrames(void) {
-  if (strcmp(getprogname(), "SpringBoard")) return;
+__attribute__((constructor)) static void scrollFrames(void) {
   [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification
       object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
     static dispatch_once_t once;
