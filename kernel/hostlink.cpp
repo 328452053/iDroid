@@ -126,6 +126,32 @@ struct BrightnessShared {
   std::atomic<uint32_t> generation{0};  // bumps on every distinct publish
 };
 BrightnessShared* g_brightness_shm = nullptr;
+
+// Panel attachment visibility shared across guest processes. Starts visible (1) so boot
+// and headless runs without a panel client are unaffected; drops to 0 only after at least
+// one panel client connects and the last one disconnects.
+struct PanelVisibilityShared {
+  std::atomic<uint32_t> visible{1};
+  std::atomic<uint32_t> generation{1};
+  std::atomic<uint32_t> wake{0};
+};
+PanelVisibilityShared* g_panel_vis_shm = nullptr;
+uint32_t g_panel_clients = 0;  // live panel clients in the listening process (under g_lock)
+
+void publish_panel_visible(bool visible) {
+  PanelVisibilityShared* s = g_panel_vis_shm;
+  if (!s) return;
+  const uint32_t next = visible ? 1u : 0u;
+  if (s->visible.exchange(next, std::memory_order_acq_rel) == next) return;
+  s->generation.fetch_add(1, std::memory_order_release);
+  shm::wake_all(&s->wake);
+}
+
+int64_t panel_boottime_ns() {
+  timespec ts;
+  clock_gettime(CLOCK_BOOTTIME, &ts);
+  return static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+}
 // The panel listener (serve_client) often runs in a guest that called start(), not in the
 // first process where init_brightness() ran. Each process that serves IDPW needs its own
 // watcher to copy shm into that process's g_brightness and wake its g_cond.
@@ -142,6 +168,7 @@ float g_color_matrix[9] = {};  // under g_lock
 struct PanelClient {
   int fd;
   bool gone = false;  // its connection ended (under g_lock)
+  bool spoke = false;  // sent at least one packet; distinguishes real clients from liveness probes (under g_lock)
   bool sample_clock = false;  // a client on another clock asked for a time sample
   bool host_shown = true;  // it takes the pictures the GPU's host shows itself too (under g_lock)
   bool wants_cursor = false;  // opted into 'IDCB'/'IDCP' via 'IDCU' (under g_lock)
@@ -172,7 +199,15 @@ void* touch_main(void* arg) {
   auto receive = [fd](uint8_t* p, size_t n) { return recv(fd, p, n, 0); };
   uint64_t at = 0;  // when the client's touches happened, as it last said
   float pen_pressure = 0.f, pen_altitude = 0.f, pen_azimuth = 0.f;
+  bool seen_packet = false;
   while (const uint8_t* pkt = reader.next(receive)) {
+    if (!seen_packet) {
+      seen_packet = true;
+      pthread_mutex_lock(&g_lock);
+      client->spoke = true;
+      pthread_cond_broadcast(&g_cond);
+      pthread_mutex_unlock(&g_lock);
+    }
     uint32_t magic, w[4];
     memcpy(&magic, pkt, 4);
     memcpy(w, pkt + 4, 16);
@@ -416,6 +451,20 @@ void* serve_client(void* arg) {
     close(fd);
     return nullptr;
   }
+  // Ignore connect-and-close liveness probes (e.g. Kernel.panelAnswers): count the
+  // client as attached once it sends a packet or stays open past a short grace window.
+  struct VisibilityScope {
+    bool attached = false;
+    void attach_locked() {
+      if (attached) return;
+      attached = true;
+      if (++g_panel_clients == 1) publish_panel_visible(true);
+    }
+    ~VisibilityScope() {
+      if (attached) panel_client_disconnected();
+    }
+  } visibility_scope;
+  const uint64_t attach_deadline_ms = now_ms() + 50;
   std::vector<uint8_t> out;
   uint64_t sent_hash = 0;
   ScanPacer pacer;
@@ -450,6 +499,8 @@ void* serve_client(void* arg) {
     pthread_mutex_lock(&g_lock);
     while (true) {
       gone = client.gone;
+      if (!gone && !visibility_scope.attached && (client.spoke || now_ms() >= attach_deadline_ms))
+        visibility_scope.attach_locked();
       power_changed = !gone && (sent_power != g_power || sent_brightness != g_brightness);
       sensor = (gone || power_changed) ? 0 : sensor_changed();
       cursor_img = !gone && !power_changed && !sensor && client.wants_cursor &&
@@ -461,6 +512,20 @@ void* serve_client(void* arg) {
           color_changed || changed_pad() != kGamepads || changed_led() != kKeyboards) break;
 
       if (g_changes == seen) {
+        if (!visibility_scope.attached) {
+          const uint64_t cur_ms = now_ms();
+          if (cur_ms >= attach_deadline_ms) {
+            visibility_scope.attach_locked();
+            continue;
+          }
+          struct timespec until;
+          clock_gettime(CLOCK_REALTIME, &until);
+          const uint64_t rem_ns = (attach_deadline_ms - cur_ms) * 1000000ULL;
+          until.tv_sec += static_cast<time_t>((until.tv_nsec + rem_ns) / 1000000000ULL);
+          until.tv_nsec = static_cast<long>((until.tv_nsec + rem_ns) % 1000000000ULL);
+          pthread_cond_timedwait(&g_cond, &g_lock, &until);
+          continue;
+        }
         pthread_cond_wait(&g_cond, &g_lock);
         continue;
       }
@@ -650,6 +715,13 @@ void* listen_main(void*) {
   if (ls_unix >= 0) logf("ikernel: panel link on %s", g_panel_socket);
   const int ls_tcp = g_port > 0 ? listen_tcp(g_port, 4, "panel") : -1;
   if (ls_unix < 0 && ls_tcp < 0) return nullptr;
+  // A restarted panel listener starts visible until clients connect and leave again.
+  {
+    pthread_mutex_lock(&g_lock);
+    g_panel_clients = 0;
+    publish_panel_visible(true);
+    pthread_mutex_unlock(&g_lock);
+  }
   while (true) {
     // Watcher startup is independent of g_started: a failed create must retry even
     // after the listener is up, or IDPW never carries a live brightness.
@@ -1864,6 +1936,66 @@ void init_brightness() {
   if (g_brightness_shm) return;
   g_brightness_shm = new (shm::alloc(sizeof(BrightnessShared))) BrightnessShared();
   // Watcher starts with the panel listener (start): that is often a guest process.
+}
+
+void init_panel_visibility() {
+  if (g_panel_vis_shm) return;
+  g_panel_vis_shm = new (shm::alloc(sizeof(PanelVisibilityShared))) PanelVisibilityShared();
+}
+
+void panel_client_connected() {
+  pthread_mutex_lock(&g_lock);
+  if (++g_panel_clients == 1) publish_panel_visible(true);
+  pthread_mutex_unlock(&g_lock);
+}
+
+void panel_client_disconnected() {
+  pthread_mutex_lock(&g_lock);
+  if (g_panel_clients > 0 && --g_panel_clients == 0) publish_panel_visible(false);
+  pthread_mutex_unlock(&g_lock);
+}
+
+bool panel_visible(uint32_t* generation) {
+  PanelVisibilityShared* s = g_panel_vis_shm;
+  if (!s) {
+    if (generation) *generation = 1;
+    return true;
+  }
+  const uint32_t g = s->generation.load(std::memory_order_acquire);
+  const bool vis = s->visible.load(std::memory_order_acquire) != 0;
+  if (generation) *generation = g;
+  return vis;
+}
+
+bool wait_panel_visible(uint32_t seen_generation, int timeout_ms, bool* visible,
+                        uint32_t* generation, ThreadHost* th) {
+  PanelVisibilityShared* s = g_panel_vis_shm;
+  if (!s) {
+    if (seen_generation == 1) return false;
+    if (visible) *visible = true;
+    if (generation) *generation = 1;
+    return true;
+  }
+  if (timeout_ms != 0) {
+    auto* word = &s->wake;
+    if (th) __atomic_store_n(&th->location_wait, word, __ATOMIC_RELEASE);
+    const int64_t deadline = timeout_ms < 0 ? -1 : panel_boottime_ns() + int64_t{timeout_ms} * 1000000;
+    for (;;) {
+      const uint32_t seq = word->load(std::memory_order_acquire);
+      const uint32_t cur = s->generation.load(std::memory_order_acquire);
+      if (cur != seen_generation || (th && guest_signal_has_pending(th))) break;
+      const int64_t left = deadline < 0 ? -1 : deadline - panel_boottime_ns();
+      if (deadline >= 0 && left <= 0) break;
+      bool interrupted = false;
+      if (!shm::wait(word, seq, left, &interrupted) || interrupted) break;
+    }
+    if (th) __atomic_store_n(&th->location_wait, nullptr, __ATOMIC_RELEASE);
+  }
+  const uint32_t g = s->generation.load(std::memory_order_acquire);
+  if (g == seen_generation) return false;
+  if (visible) *visible = s->visible.load(std::memory_order_acquire) != 0;
+  if (generation) *generation = g;
+  return true;
 }
 
 void brightness(uint32_t slider) {

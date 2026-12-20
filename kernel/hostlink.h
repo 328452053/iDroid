@@ -129,6 +129,8 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace idroid { struct ThreadHost; }
+
 namespace idroid::hostlink {
 
 inline constexpr int kDefaultPort = 27042;
@@ -232,6 +234,17 @@ void power(bool on);
 // copies it into process-local state for IDPW.
 void init_brightness();
 void brightness(uint32_t slider);
+
+// Whether any host panel client is currently attached (1 at boot until a client connects
+// and all disconnect, 0 while none are attached, 1 again on reconnect). Stored in shm so
+// guest processes (e.g. SpringBoard's clock icon hook) can pause background animations
+// via kern.idroid.panel_visible / kern.idroid.panel_visible.wait without polling.
+void init_panel_visibility();
+void panel_client_connected();
+void panel_client_disconnected();
+bool panel_visible(uint32_t* generation = nullptr);
+bool wait_panel_visible(uint32_t seen_generation, int timeout_ms, bool* visible,
+                        uint32_t* generation, ThreadHost* th = nullptr);
 
 // How often iOS wants a motion sensor's samples (microseconds between them, 0: none).
 void sensor_interval(Sensor sensor, uint32_t us);
