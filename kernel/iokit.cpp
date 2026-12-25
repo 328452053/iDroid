@@ -6816,12 +6816,13 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       }
       const Connection& cn = *conn;
       const std::string& cls = g_nodes[cn.node].cls;
-      // So are the display's calls of a swap and a method of IOSurface's that is not here,
-      // which the compositor calls four times a frame: seven calls a frame, a hundred and
-      // fifty megabytes of log an hour at 120 frames a second.
+      // The compositor queries IOSurface transaction lists four times a frame.
+      // Together with the display's swaps that is 150 MB of log an hour at 120 Hz.
+      const bool transaction_query = cls == "IOSurfaceRoot" &&
+                                     (selector == 58 || (selector == 61 && identity::mac()));
       const bool frame_call = !log_on(Log::kTrap) &&
                               ((cls == "IOMobileFramebufferShim" && selector >= 4 && selector <= 6) ||
-                               (cls == "IOSurfaceRoot" && selector == 58));
+                               transaction_query);
       // Exclude sensitive AppleKeyStore key/plaintext payloads from the raw 120-byte body hex
       // dump so keychain secrets never enter diagnostic logs.
       // A request to the credential manager can carry a credential: its own branch below logs
@@ -7078,6 +7079,10 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         // fired.
         ILOG(kMissing, "IOSurface async method %u: accepted", selector);
       } else if (cls == "IOSurfaceRoot") {
+        if (transaction_query) {
+          if (inband_out || ool_out) { out.ret = kIOReturnBadArgument; return true; }
+          selector = 58;  // macOS 27.3 uses 61 for the same scalar method.
+        }
         iosurface::Props props;
         bool have = selector == 0 && surface_props(inband, &props);
         if (selector == 0 && !have) { out.ret = kIOReturnBadArgument; return true; }
