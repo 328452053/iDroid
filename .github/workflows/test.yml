@@ -217,7 +217,7 @@ jobs:
             app/src/dev/idroid/panel/BluetoothAttributes.java tests/android/BluetoothAttributesTest.java \
             app/src/dev/idroid/panel/BluetoothSbc.java app/src/dev/idroid/panel/BluetoothSink.java \
             app/src/dev/idroid/panel/BluetoothRfcomm.java app/src/dev/idroid/panel/BluetoothRfcommClient.java \
-            tests/android/BluetoothSinkTest.java \
+            tests/android/BluetoothSinkTest.java tests/android/BluetoothSbcTest.java \
             app/src/dev/idroid/panel/CarPlayRoute.java app/src/dev/idroid/panel/BluetoothHandoff.java tests/android/BluetoothHandoffTest.java \
             app/src/dev/idroid/panel/TorchLinkState.java tests/host/TorchLinkTest.java \
             app/src/dev/idroid/panel/FirmwareChunkLog.java tests/host/FirmwareChunkLogTest.java \
@@ -272,7 +272,7 @@ jobs:
                      CameraSelectionTest CameraLensGeometryTest \
                      PenStateTest \
                      BootStatsTest GpuCacheKeyTest LocalSocketInputTest BootWaitTest CameraYuvTest CameraMeteringTest ExitSummaryTest HapticDetectorTest RichTapWorkerTest NetworkReportTest \
-                     UpdateSiteTest UpdateFeedTest UpdateVersionTest NetworkSummaryTest ThermalSnapshotTest MacKeyMapCharTest PhantomGuideTest LockScreenTest CellularMappingTest PinTest; do
+                     UpdateSiteTest UpdateFeedTest UpdateVersionTest NetworkSummaryTest ThermalSnapshotTest MacKeyMapCharTest PhantomGuideTest LockScreenTest CellularMappingTest BluetoothSbcTest PinTest; do
             java -cp build/host/java-classes "dev.idroid.panel.$cls"
           done
           ANDROID_JAR="$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
