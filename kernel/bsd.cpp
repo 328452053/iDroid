@@ -4510,8 +4510,23 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         }
         case qos_nice::kCtlSetSelf: {  // 0x100: (priority, voucher, flags)
           const auto act = qos_nice::decode_bsdthread_set_self(a[1], a[3]);
+          if (!act.err && (act.update_qos || act.clear_rt)) threads::qos_nice_set_self(act);
+          int voucher_err = 0;
+          if (a[3] & qos_nice::kSetSelfVoucherFlag) {
+            uint64_t key = 0;
+            if (c.th) {
+              key = __atomic_load_n(&c.th->thread_port_key, __ATOMIC_ACQUIRE);
+              if (!key && c.th->thread_port) {
+                key = ipc::kobject_key(c.th->thread_port, mig::Kobj::kThread);
+                if (key) __atomic_store_n(&c.th->thread_port_key, key, __ATOMIC_RELEASE);
+              }
+            }
+            if (ipc::thread_set_voucher_by_key(key, static_cast<uint32_t>(a[2])) != 0)
+              voucher_err = d::ENOENT_;
+          }
+          if (act.err && voucher_err) return Sys::fail(d::EBADMSG_);
           if (act.err) return Sys::fail(act.err);
-          if (act.update_qos || act.clear_rt) threads::qos_nice_set_self(act);
+          if (voucher_err) return Sys::fail(voucher_err);
           return Sys::ok();
         }
         default:

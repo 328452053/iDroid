@@ -1548,7 +1548,15 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
   ThreadHost* th = current_thread();
   if (!th) th = thread_prepare();
   th->host_tid = static_cast<int32_t>(gettid());
-  if (th->thread_port && ipc::kobject_of(th->thread_port) == mig::Kobj::kThread) {
+  const uint64_t old_key = __atomic_load_n(&th->thread_port_key, __ATOMIC_ACQUIRE);
+  const bool old_name_matches =
+      th->thread_port &&
+      (old_key ? ipc::kobject_key(th->thread_port, mig::Kobj::kThread) == old_key
+               : ipc::kobject_of(th->thread_port) == mig::Kobj::kThread);
+  if (old_key) {
+    ipc::kobject_destroy_key(old_key);
+    if (old_name_matches) ipc::port_deallocate(th->thread_port);
+  } else if (old_name_matches) {
     ipc::kobject_destroy(th->thread_port);
     ipc::port_deallocate(th->thread_port);
   }

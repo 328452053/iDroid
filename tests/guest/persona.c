@@ -274,12 +274,128 @@ int main(int argc, char** argv) {
   bad += !self_kv;
 
   voucher_t v = voucher_copy_with_persona_mach_voucher(kv);
+  int (*kget)(uid_t*) = dlsym(RTLD_DEFAULT, "kpersona_get");
+  int (*kpidinfo)(pid_t, void*) = dlsym(RTLD_DEFAULT, "kpersona_pidinfo");
+  kern_return_t (*thr_get_v)(mach_port_t, uint32_t, mach_voucher_t*) =
+      dlsym(RTLD_DEFAULT, "thread_get_mach_voucher");
+  kern_return_t (*thr_set_v)(mach_port_t, mach_voucher_t) =
+      dlsym(RTLD_DEFAULT, "thread_set_mach_voucher");
+  kern_return_t (*thr_swap_v)(mach_port_t, mach_voucher_t, mach_voucher_t*) =
+      dlsym(RTLD_DEFAULT, "thread_swap_mach_voucher");
+  int (*raw_syscall)(int, ...) = dlsym(RTLD_DEFAULT, "syscall");
+  mach_port_t self_thr = mach_thread_self();
+  uid_t kbefore = (uid_t)-1, kduring = (uid_t)-1, kafter = (uid_t)-1;
+  errno = 0;
+  int r_kbefore = kget ? kget(&kbefore) : -2;
+  int e_kbefore = errno;
+  uint32_t pinfo_before[87] = {2};
+  errno = 0;
+  int r_pbefore = kpidinfo ? kpidinfo(getpid(), pinfo_before) : -2;
+
   voucher_t before = voucher_adopt(v);
   uid_t during = voucher_get_current_persona();
+  errno = 0;
+  int r_kduring = kget ? kget(&kduring) : -2;
+  uint32_t info0[87] = {2};
+  int r_info0 = lookup ? lookup(0, info0) : -2;
+  uint32_t pinfo_during[87] = {2};
+  errno = 0;
+  int r_pduring = kpidinfo ? kpidinfo(getpid(), pinfo_during) : -2;
+  mach_voucher_t tv = MACH_VOUCHER_NULL;
+  kern_return_t kr_tget = thr_get_v ? thr_get_v(self_thr, 0, &tv) : KERN_FAILURE;
+  uint32_t tv_persona = 0;
+  mach_voucher_attr_content_size_t tv_sz = sizeof tv_persona;
+  kern_return_t kr_tcmd =
+      tv ? mach_voucher_attr_command(tv, MACH_VOUCHER_ATTR_KEY_BANK, 3 /*BANK_PERSONA_ID*/, NULL, 0,
+                                     (mach_voucher_attr_content_t)&tv_persona, &tv_sz)
+         : KERN_FAILURE;
+  if (tv) mach_port_deallocate(mach_task_self(), tv);
+
+  // Invalid voucher in bsdthread_ctl(SET_SELF) fails with ENOENT without clearing adopted voucher,
+  // and combined invalid QoS + invalid voucher fails with EBADMSG (matching XNU).
+  errno = 0;
+  int r_badv = raw_syscall ? raw_syscall(478 /*bsdthread_ctl*/, 0x100L /*SET_SELF*/, 0L,
+                                         (long)(uint32_t)MACH_PORT_DEAD, 0x02L /*VOUCHER*/)
+                           : 0;
+  int e_badv = errno;
+  errno = 0;
+  int r_both = raw_syscall ? raw_syscall(478, 0x100L, 0L, (long)(uint32_t)MACH_PORT_DEAD,
+                                         0x01L /*QOS*/ | 0x02L /*VOUCHER*/)
+                           : 0;
+  int e_both = errno;
+  uid_t kstill = (uid_t)-1;
+  int r_kstill = kget ? kget(&kstill) : -2;
+
   voucher_adopt(before);
   uid_t after = voucher_get_current_persona();
-  printf("current persona: %u, with the voucher adopted %u, afterwards %u\n", mine, during, after);
-  bad += during != kOther || after != mine;
+  errno = 0;
+  int r_kafter = kget ? kget(&kafter) : -2;
+  int e_kafter = errno;
+  mach_voucher_t tv_after = MACH_VOUCHER_NULL;
+  kern_return_t kr_tget_after = thr_get_v ? thr_get_v(self_thr, 0, &tv_after) : KERN_FAILURE;
+  if (tv_after) mach_port_deallocate(mach_task_self(), tv_after);
+
+  // Direct thread_set_mach_voucher / thread_swap_mach_voucher checks.
+  kern_return_t kr_tset = thr_set_v ? thr_set_v(self_thr, kv) : KERN_FAILURE;
+  uid_t kset = (uid_t)-1;
+  int r_kset = kget ? kget(&kset) : -2;
+  mach_voucher_t swap_old = kv;
+  kern_return_t kr_tswap = thr_swap_v ? thr_swap_v(self_thr, kv, &swap_old) : KERN_FAILURE;
+  kern_return_t kr_tclr = thr_set_v ? thr_set_v(self_thr, MACH_VOUCHER_NULL) : KERN_FAILURE;
+  mach_voucher_t tv_clr = MACH_VOUCHER_NULL;
+  kern_return_t kr_tget_clr = thr_get_v ? thr_get_v(self_thr, 0, &tv_clr) : KERN_FAILURE;
+  if (tv_clr) mach_port_deallocate(mach_task_self(), tv_clr);
+  mach_port_deallocate(mach_task_self(), self_thr);
+
+  // Workqueue worker can adopt and read back a thread voucher directly in the kernel
+  // (deterministic WQOPS_THREAD_RETURN clearing across reuse is covered in workqtest.cpp).
+  int wq_ok = 0;
+  if (thr_set_v && thr_get_v) {
+    dispatch_queue_t q = dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block int adopted_ok = 0;
+    dispatch_async(q, ^{
+      mach_port_t wt = mach_thread_self();
+      kern_return_t kr_s = thr_set_v(wt, kv);
+      mach_voucher_t vchk = MACH_VOUCHER_NULL;
+      kern_return_t kr_g = thr_get_v(wt, 0, &vchk);
+      uint32_t vp = 0;
+      mach_voucher_attr_content_size_t vsz = sizeof vp;
+      kern_return_t kr_c =
+          vchk ? mach_voucher_attr_command(vchk, MACH_VOUCHER_ATTR_KEY_BANK, 3, NULL, 0,
+                                           (mach_voucher_attr_content_t)&vp, &vsz)
+               : KERN_FAILURE;
+      if (vchk) mach_port_deallocate(mach_task_self(), vchk);
+      kern_return_t kr_clr = thr_set_v(wt, MACH_VOUCHER_NULL);
+      mach_voucher_t vclr = MACH_VOUCHER_NULL;
+      kern_return_t kr_g2 = thr_get_v(wt, 0, &vclr);
+      if (vclr) mach_port_deallocate(mach_task_self(), vclr);
+      adopted_ok = kr_s == KERN_SUCCESS && kr_g == KERN_SUCCESS && vchk != MACH_VOUCHER_NULL &&
+                   kr_c == KERN_SUCCESS && vp == kOther && kr_clr == KERN_SUCCESS &&
+                   kr_g2 == KERN_SUCCESS && vclr == MACH_VOUCHER_NULL;
+      mach_port_deallocate(mach_task_self(), wt);
+      dispatch_semaphore_signal(sem);
+    });
+    dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
+    wq_ok = adopted_ok;
+  }
+
+  int adopt_kernel_ok =
+      r_kduring == 0 && kduring == kOther &&
+      r_info0 == 0 && info0[1] == kOther &&
+      r_pduring == r_pbefore && (r_pbefore != 0 || pinfo_during[1] == pinfo_before[1]) &&
+      kr_tget == KERN_SUCCESS && tv != MACH_VOUCHER_NULL && kr_tcmd == KERN_SUCCESS && tv_persona == kOther &&
+      r_badv == -1 && e_badv == ENOENT && r_both == -1 && e_both == EBADMSG &&
+      r_kstill == 0 && kstill == kOther &&
+      r_kafter == r_kbefore && (r_kbefore == 0 ? kafter == kbefore : e_kafter == e_kbefore) &&
+      kr_tget_after == KERN_SUCCESS &&
+      kr_tset == KERN_SUCCESS && r_kset == 0 && kset == kOther &&
+      kr_tswap == KERN_NOT_SUPPORTED &&
+      kr_tclr == KERN_SUCCESS && kr_tget_clr == KERN_SUCCESS && tv_clr == MACH_VOUCHER_NULL &&
+      wq_ok;
+  printf("current persona: %u, with the voucher adopted %u, afterwards %u (kernel=%d)\n",
+         mine, during, after, adopt_kernel_ok);
+  bad += during != kOther || after != mine || !adopt_kernel_ok;
 
   io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleKeyStore"));
   io_connect_t conn = 0;

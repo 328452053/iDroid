@@ -4532,6 +4532,115 @@ int main(int argc, char** argv) {
     ipc::port_deallocate(v1);
   }
 
+  // Per-thread Mach voucher adoption (bsdthread_ctl SET_SELF, thread_{get,set}_mach_voucher,
+  // persona lookup, and release when the kThread port dies).
+  {
+    uint32_t thp = ipc::kobject_port(mig::Kobj::kThread, 0);
+    uint64_t thk = ipc::kobject_key(thp, mig::Kobj::kThread);
+    uint32_t va = ipc::kobject_port(mig::Kobj::kVoucher, 1001);
+    uint32_t vb = ipc::kobject_port(mig::Kobj::kVoucher, 1002);
+    uint32_t np = ipc::port_allocate(1);
+    uint32_t persona = 0, got = 0, refs = 0;
+    uint64_t kdata = 0;
+    check(thp != 0 && thk != 0 && va != 0 && vb != 0 && np != 0 &&
+              ipc::port_insert_right(np, np, 20 /*MAKE_SEND*/) == 0 &&
+              !ipc::thread_voucher_persona_by_key(thk, &persona) &&
+              ipc::thread_get_voucher(thp, &got) == 0 && got == 0,
+          "thread voucher: starts empty");
+
+    // Adopting va keeps the voucher alive even after userspace deallocates its own send right.
+    check(ipc::thread_set_voucher_by_key(thk, va) == 0 &&
+              ipc::thread_voucher_persona_by_key(thk, &persona) && persona == 1001 &&
+              ipc::port_deallocate(va) == 0 &&
+              ipc::thread_voucher_persona_by_key(thk, &persona) && persona == 1001,
+          "thread voucher: adoption retains kVoucher across user port_deallocate");
+
+    // thread_get_voucher copies out a new send right with the same persona; re-adopting it is safe.
+    check(ipc::thread_get_voucher(thp, &got) == 0 && got != 0 &&
+              ipc::kobject_of(got, &kdata) == mig::Kobj::kVoucher && kdata == 1001 &&
+              ipc::thread_set_voucher_by_key(thk, got) == 0 &&
+              ipc::thread_voucher_persona_by_key(thk, &persona) && persona == 1001,
+          "thread voucher: thread_get_voucher copies out retained voucher and re-adopt is safe");
+
+    // Invalid voucher names fail with XNU's codes without disturbing the adopted voucher.
+    check(ipc::thread_set_voucher_by_key(thk, 0xffffffffu) == 17 /*KERN_INVALID_RIGHT*/ &&
+              ipc::thread_set_voucher_by_key(thk, np) == 4 /*KERN_INVALID_ARGUMENT*/ &&
+              ipc::thread_set_voucher_by_key(thk, 0xdead03u) == 4 &&
+              ipc::thread_set_voucher_by_key(0, got) == 4 &&
+              ipc::thread_voucher_persona_by_key(thk, &persona) && persona == 1001,
+          "thread voucher: dead/non-voucher/bogus names fail without clearing current voucher");
+    check(ipc::port_deallocate(got) == 0, "thread voucher: deallocate copied-out voucher");
+
+    // thread_set_voucher MOVE_SEND consumes caller's name and switches adopted voucher to vb (1002).
+    check(ipc::thread_set_voucher(thk, vb, 17 /*MOVE_SEND*/, true) == 0 &&
+              ipc::port_get_refs(ipc::current_task(), vb, 0, &refs) != 0 &&
+              ipc::thread_voucher_persona_by_key(thk, &persona) && persona == 1002,
+          "thread voucher: thread_set_voucher MOVE_SEND consumes sender name and binds 1002");
+
+    // Disallowed peer target rejects both COPY_SEND and MOVE_SEND without altering 1002.
+    uint32_t vpeer = ipc::kobject_port(mig::Kobj::kVoucher, 1005);
+    check(vpeer != 0 &&
+              ipc::thread_set_voucher(thk, vpeer, 19 /*COPY_SEND*/, false) == 4 &&
+              ipc::port_get_refs(ipc::current_task(), vpeer, 0, &refs) == 0 && refs == 1 &&
+              ipc::thread_set_voucher(thk, vpeer, 17 /*MOVE_SEND*/, false) == 4 &&
+              ipc::port_get_refs(ipc::current_task(), vpeer, 0, &refs) != 0 &&
+              ipc::thread_voucher_persona_by_key(thk, &persona) && persona == 1002,
+          "thread voucher: disallowed peer target returns KERN_INVALID_ARGUMENT cleanly");
+
+    // Invalid port name returns KERN_INVALID_RIGHT without clearing; non-voucher port converts to
+    // IV_NULL (clearing adopted voucher) and leaves caller's send right intact.
+    check(ipc::thread_set_voucher(thk, 0xdead03u, 19, true) == 17 &&
+              ipc::thread_voucher_persona_by_key(thk, &persona) && persona == 1002 &&
+              ipc::thread_set_voucher(thk, np, 19, true) == 0 &&
+              ipc::port_get_refs(ipc::current_task(), np, 0, &refs) == 0 && refs == 1 &&
+              !ipc::thread_voucher_persona_by_key(thk, &persona) &&
+              ipc::thread_get_voucher(thp, &got) == 0 && got == 0,
+          "thread voucher: non-voucher port clears voucher like XNU convert_port_to_voucher");
+
+    // Destroying the kThread port releases its adopted voucher reference cleanly.
+    uint32_t vc = ipc::kobject_port(mig::Kobj::kVoucher, 1003);
+    check(vc != 0 && ipc::thread_set_voucher_by_key(thk, vc) == 0 &&
+              ipc::port_deallocate(vc) == 0 &&
+              ipc::thread_voucher_persona_by_key(thk, &persona) && persona == 1003,
+          "thread voucher: bind vc before kThread destruction");
+    ipc::kobject_destroy(thp);
+    check(!ipc::thread_voucher_persona_by_key(thk, &persona) &&
+              ipc::thread_get_voucher(thp, &got) == 4 &&
+              ipc::thread_set_voucher(thk, np, 19, true) == 4 &&
+              ipc::port_deallocate(thp) == 0,
+          "thread voucher: kobject_destroy on kThread drops adopted voucher cleanly");
+
+    // Dropping the thread's original send-right name still allows adoption via its stable key,
+    // and kobject_destroy_key (used by exec and bsdthread_terminate) destroys the port and
+    // releases its retained voucher without needing the original name.
+    uint32_t tasks_before = 0, threads_before = 0, tasks_after = 0, threads_after = 0;
+    ipc::processor_set_counts(tasks_before, threads_before);
+    uint32_t thp2 = ipc::kobject_port(mig::Kobj::kThread, 0);
+    uint64_t thk2 = ipc::kobject_key(thp2, mig::Kobj::kThread);
+    uint32_t vd = ipc::kobject_port(mig::Kobj::kVoucher, 1004);
+    check(thp2 != 0 && thk2 != 0 && vd != 0 &&
+              ipc::port_deallocate(thp2) == 0 &&
+              ipc::port_get_refs(ipc::current_task(), thp2, 0, &refs) != 0 &&
+              ipc::thread_set_voucher_by_key(thk2, vd) == 0 &&
+              ipc::port_deallocate(vd) == 0 &&
+              ipc::thread_voucher_persona_by_key(thk2, &persona) && persona == 1004,
+          "thread voucher: unnamed kThread retains voucher via stable key");
+    uint32_t tmp_th = ipc::kobject_copyout_send(thk2, mig::Kobj::kThread);
+    uint32_t vd_got = 0;
+    uint64_t vd_data = 0;
+    check(tmp_th != 0 && ipc::thread_get_voucher(tmp_th, &vd_got) == 0 && vd_got != 0 &&
+              ipc::kobject_of(vd_got, &vd_data) == mig::Kobj::kVoucher && vd_data == 1004 &&
+              ipc::port_deallocate(vd_got) == 0 && ipc::port_deallocate(tmp_th) == 0,
+          "thread voucher: retained voucher stays alive while held by unnamed kThread");
+    ipc::kobject_destroy_key(thk2);
+    ipc::processor_set_counts(tasks_after, threads_after);
+    check(!ipc::thread_voucher_persona_by_key(thk2, &persona) &&
+              ipc::kobject_copyout_send(thk2, mig::Kobj::kThread) == 0 &&
+              threads_after == threads_before &&
+              ipc::port_destruct(np, -1, 0) == 0,
+          "thread voucher: kobject_destroy_key releases retained voucher after original name was dropped");
+  }
+
   // A full name space or a full port table is an error for the caller, not the end of the process.
   {
     const int me = ipc::current_task();

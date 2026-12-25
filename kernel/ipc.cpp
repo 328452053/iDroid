@@ -189,6 +189,7 @@ struct Port {
   bool el_waiting;
   NotifyRef pd_notify;  // MACH_NOTIFY_PORT_DESTROYED: where the receive right goes when it would die
   struct ExcAction* exc_ports;  // lazily allocated per-thread exception actions (kExcSlots entries)
+  uint64_t thread_voucher;      // generation-tagged key of adopted kVoucher port (0 if none)
   int32_t owner_task;  // kernel objects that are a task's (its threads, its semaphores): that
                        // task; they end with it. -1: none
   uint32_t owner_prev, owner_next;  // intrusive list on owner_task's owned_head
@@ -1242,6 +1243,11 @@ void kill_port(uint32_t id, bool wake_self) {
       if (ea[i].port_key) drop_send(port_for_key(ea[i].port_key));
     }
     shm::free(ea);
+  }
+  if (p.thread_voucher) {
+    uint64_t vk = p.thread_voucher;
+    p.thread_voucher = 0;
+    drop_send(port_for_key(vk));
   }
   // XNU's ipc_port_destroy turns a pending no-senders request into a send-once
   // notification; take it before draining so queued send rights cannot fire it.
@@ -2946,6 +2952,88 @@ int exception_ports_swap(ExcTarget target, uint64_t target_id, int32_t expected_
   if (int kr = resolve_exc_table(target, target_id, expected_pid, true, &table)) return kr;
   collect_exc(table, mask, out);
   apply_exc(table, mask, new_id, new_key, behavior, flavor);
+  return 0;
+}
+
+int thread_set_voucher_by_key(uint64_t thread_key, uint32_t voucher_name) {
+  if (!thread_key) return 4;  // KERN_INVALID_ARGUMENT
+  IpcHold h;
+  const uint32_t tid = port_for_key(thread_key);
+  if (!tid) return 4;
+  Port& tp = g->ports[tid];
+  if (tp.kind != Kind::kKobj || tp.kobj != mig::Kobj::kThread || tp.owner_task != g_task) return 4;
+  if (voucher_name == kDead) return 17;  // KERN_INVALID_RIGHT
+  uint32_t vid = 0;
+  if (voucher_name) {
+    Entry* ve = entry(voucher_name);
+    if (!ve || ve->dead_urefs || !ve->send_urefs || !port_alive(ve->port, ve->port_gen)) return 4;
+    const Port& vp = g->ports[ve->port];
+    if (vp.kind != Kind::kKobj || vp.kobj != mig::Kobj::kVoucher) return 4;
+    vid = ve->port;
+    g->ports[vid].srights++;
+  }
+  const uint64_t old_vk = tp.thread_voucher;
+  tp.thread_voucher = vid ? port_key(vid) : 0;
+  if (old_vk) drop_send(port_for_key(old_vk));
+  return 0;
+}
+
+bool thread_voucher_persona_by_key(uint64_t thread_key, uint32_t* out_persona) {
+  if (!thread_key || !out_persona) return false;
+  IpcHold h;
+  const uint32_t tid = port_for_key(thread_key);
+  if (!tid) return false;
+  const Port& tp = g->ports[tid];
+  if (tp.kind != Kind::kKobj || tp.kobj != mig::Kobj::kThread || tp.owner_task != g_task) return false;
+  const uint32_t vid = tp.thread_voucher ? port_for_key(tp.thread_voucher) : 0;
+  if (!vid) return false;
+  const Port& vp = g->ports[vid];
+  if (vp.kind != Kind::kKobj || vp.kobj != mig::Kobj::kVoucher) return false;
+  *out_persona = static_cast<uint32_t>(vp.kobj_data);
+  return true;
+}
+
+int thread_get_voucher(uint32_t thread_name, uint32_t* out_voucher_name) {
+  if (!out_voucher_name) return 4;
+  *out_voucher_name = 0;
+  IpcHold h;
+  Entry* te = entry(thread_name);
+  if (!te || te->dead_urefs || te->port == kDead || !port_alive(te->port, te->port_gen)) return 4;
+  Port& tp = g->ports[te->port];
+  if (tp.kind != Kind::kKobj || tp.kobj != mig::Kobj::kThread) return 4;
+  const uint32_t vid = tp.thread_voucher ? port_for_key(tp.thread_voucher) : 0;
+  if (!vid) return 0;
+  g->ports[vid].srights++;
+  *out_voucher_name = insert_live(vid, R_SEND);
+  return 0;
+}
+
+int thread_set_voucher(uint64_t thread_key, uint32_t voucher_name, uint32_t disposition,
+                       bool allow_target) {
+  // XNU MIG ipc_voucher_t: copyin the port descriptor first (COPY_SEND/MOVE_SEND/MAKE_SEND),
+  // convert non-voucher / null / dead ports to IV_NULL, then bind only to the validated thread key.
+  if (disposition != 17 && disposition != 19 && disposition != 20) return 17;  // KERN_INVALID_RIGHT
+  IpcHold h;
+  uint32_t vid = 0, vgen = 0;
+  uint8_t vr = R_NONE;
+  if (!copyin(voucher_name, disposition, &vid, &vgen, &vr)) return 17;  // KERN_INVALID_RIGHT
+  if (vid && vid != kDead && port_alive(vid, vgen) && g->ports[vid].kind == Kind::kKobj &&
+      g->ports[vid].kobj == mig::Kobj::kVoucher && vr == R_SEND) {
+    // Keep the acquired srights reference for tp.thread_voucher.
+  } else {
+    if (vid && vid != kDead) release_right(vid, vgen, vr);
+    vid = 0;
+  }
+  const uint32_t tid = (allow_target && thread_key) ? port_for_key(thread_key) : 0;
+  if (!tid || g->ports[tid].kind != Kind::kKobj || g->ports[tid].kobj != mig::Kobj::kThread ||
+      g->ports[tid].owner_task != g_task) {
+    if (vid) drop_send(vid);
+    return 4;  // KERN_INVALID_ARGUMENT
+  }
+  Port& tp = g->ports[tid];
+  const uint64_t old_vk = tp.thread_voucher;
+  tp.thread_voucher = vid ? port_key(vid) : 0;
+  if (old_vk) drop_send(port_for_key(old_vk));
   return 0;
 }
 
