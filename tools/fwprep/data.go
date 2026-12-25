@@ -723,15 +723,15 @@ func syncSpringBoardIslandFill(root string, fill bool) error {
 	return syncSpringBoardManagedPrefs(root, false, false, &fill)
 }
 
-// syncSpringBoardManagedPrefs updates SpringBoard's managed preferences in place,
-// preserving unrelated keys, plist format, host mode, and guest xattrs (user.idroid.mode,
-// user.idroid.owner). When setLockscreen is true (fwprep data), SBDontLockEver tracks
-// !lockscreen and an empty resulting plist is removed. When setLockscreen is false
-// (fwprep job), missing, empty, or 1-key files left by an earlier build that overwrote
-// this plist recover SBDontLockEver so existing app roots do not stay on the Lock Screen.
-// Corrupt, symlinked, or non-dictionary files are left untouched and reported.
 func boolPtr(b bool) *bool { return &b }
 
+// syncSpringBoardManagedPrefs updates SpringBoard's managed preferences in place,
+// preserving unrelated keys, plist format, host mode, and guest xattrs (user.idroid.mode,
+// user.idroid.owner). With an explicit Lock Screen setting (data or job -lockscreen),
+// SBDontLockEver tracks !lockscreen and we retire the legacy plain clock override.
+// Island-only jobs recover SBDontLockEver for missing, empty or fill-only files left
+// by an earlier build so existing app roots do not stay on the Lock Screen.
+// Corrupt, symlinked, or non-dictionary files are left untouched and reported.
 // A nil fill leaves the Dynamic Island key as it is, so changing only the
 // lock-screen preference does not clear it.
 func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen bool, fill *bool) error {
@@ -794,6 +794,12 @@ func syncSpringBoardManagedPrefs(root string, setLockscreen, lockscreen bool, fi
 	_, hasFill := doc[islandFillKey]
 	changed := false
 	if setLockscreen {
+		// Older roots forced plain digits even after the user chose a glass
+		// clock. Retire that override when syncing the Lock Screen on upgrade.
+		if plain, _ := doc["SBDisallowGlassTime"].(bool); plain {
+			delete(doc, "SBDisallowGlassTime")
+			changed = true
+		}
 		if lockscreen {
 			if _, ok := doc["SBDontLockEver"]; ok {
 				delete(doc, "SBDontLockEver")

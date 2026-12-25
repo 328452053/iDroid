@@ -800,6 +800,34 @@ func TestSyncSpringBoardIslandFillCorruptAndSymlink(t *testing.T) {
 	}
 }
 
+func TestJobCmdUpgradeGlassTime(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, springBoardManagedRelPath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// An upgraded phone can already have the requested lock and island settings.
+	for _, lock := range []string{"yes", "no"} {
+		old := map[string]any{"SBDisallowGlassTime": true}
+		if lock == "no" {
+			old["SBDontLockEver"] = true
+		}
+		if err := writePlist(path, old); err != nil {
+			t.Fatal(err)
+		}
+		if err := jobCmd([]string{"-root", root, "-island-fill", "no", "-lockscreen", lock}); err != nil {
+			t.Fatal(err)
+		}
+		if lock == "yes" {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Errorf("expected the empty managed plist to be removed, got %v", err)
+			}
+		} else if doc, _ := readSpringBoardPlist(t, path); len(doc) != 1 || doc["SBDontLockEver"] != true {
+			t.Errorf("expected only the lock override, got %#v", doc)
+		}
+	}
+}
+
 func TestJobCmdIslandFill(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, springBoardManagedRelPath)
