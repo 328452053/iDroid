@@ -1258,6 +1258,91 @@ void test_timer_overflow_saturation() {
   close(kq_fd);
 }
 
+void test_lazy_eventfd_and_persistent_epoll() {
+  trap::Sys r = kqueue_create();
+  check(!r.err, "lazy-efd: kqueue_create");
+  int kq_fd = static_cast<int>(r.v0);
+  int kq = kq_from_fd(kq_fd);
+  check(kq >= 0 && is_kqueue(kq_fd), "lazy-efd: kq registered");
+
+  // Unwatched kqueue skips eventfd_write/read on active transitions.
+  Event64 add_u{401, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_TRIGGER, 0, 0, {}};
+  Event64 ev{};
+  check(kevent64_call(kq_fd, &add_u, 1, nullptr, 0, 0) == 0, "lazy-efd: trigger without collect");
+  {
+    KevHold h;
+    check(!g_kqs[kq].fd_watched && !g_kqs[kq].fd_signaled, "lazy-efd: unwatched skips eventfd_write");
+  }
+  // prepare_poll_fd materializes readiness immediately for an already-active kqueue.
+  prepare_poll_fd(kq_fd);
+  struct pollfd pfd{kq_fd, POLLIN, 0};
+  check(poll(&pfd, 1, 0) == 1 && (pfd.revents & POLLIN), "lazy-efd: poll sees active after prepare_poll_fd");
+  check(kevent64_call(kq_fd, nullptr, 0, &ev, 1, 0) == 1 && ev.ident == 401, "lazy-efd: drain active");
+  pfd.revents = 0;
+  check(poll(&pfd, 1, 0) == 0, "lazy-efd: poll clear after drain");
+
+  // Re-trigger keeps eventfd synchronized across dup aliases too.
+  int dup_fd = dup(kq_fd);
+  check(dup_fd >= 0, "lazy-efd: dup kq_fd");
+  fd_duplicated(kq_fd, dup_fd);
+  check(is_kqueue(dup_fd), "lazy-efd: dup is_kqueue");
+  Event64 trig_u{401, EVFILT_USER, 0, NOTE_TRIGGER, 0, 0, {}};
+  check(kevent64_call(kq_fd, &trig_u, 1, nullptr, 0, 0) == 0, "lazy-efd: re-trigger");
+  struct pollfd dup_pfd{dup_fd, POLLIN, 0};
+  check(poll(&dup_pfd, 1, 0) == 1 && (dup_pfd.revents & POLLIN), "lazy-efd: dup alias readable");
+  check(kevent64_call(kq_fd, nullptr, 0, &ev, 1, 0) == 1, "lazy-efd: drain after dup");
+  fd_closed(dup_fd);
+  close(dup_fd);
+
+  // Nested kqueue: adding inner kq_fd to outer kqueue materializes inner readiness.
+  trap::Sys r_inner = kqueue_create();
+  trap::Sys r_outer = kqueue_create();
+  check(!r_inner.err && !r_outer.err, "lazy-efd: nested kqueues");
+  int inner_fd = static_cast<int>(r_inner.v0);
+  int outer_fd = static_cast<int>(r_outer.v0);
+  Event64 inner_add{402, EVFILT_USER, EV_ADD | EV_CLEAR, NOTE_TRIGGER, 0, 0, {}};
+  check(kevent64_call(inner_fd, &inner_add, 1, nullptr, 0, 0) == 0, "lazy-efd: inner trigger");
+  Event64 watch_inner{static_cast<uint64_t>(inner_fd), EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, 0, {}};
+  check(kevent64_call(outer_fd, &watch_inner, 1, &ev, 1, 1000) == 1 &&
+            ev.ident == static_cast<uint64_t>(inner_fd),
+        "lazy-efd: outer kqueue wakes on nested inner kqueue");
+  fd_closed(outer_fd);
+  close(outer_fd);
+  fd_closed(inner_fd);
+  close(inner_fd);
+
+  // Persistent EPOLLONESHOT: repeated EV_DISPATCH pipe cycles keep fd registered until delete/close.
+  int p[2];
+  check(pipe(p) == 0, "persist-epoll: pipe");
+  Event64 pipe_add{static_cast<uint64_t>(p[0]), EVFILT_READ, EV_ADD | EV_DISPATCH, 0, 0, 0x55, {}};
+  check(kevent64_call(kq_fd, &pipe_add, 1, nullptr, 0, 0) == 0, "persist-epoll: add pipe");
+  for (int iter = 0; iter < 5; ++iter) {
+    char c = 'a';
+    check(write(p[1], &c, 1) == 1, "persist-epoll: write");
+    Event64 en{static_cast<uint64_t>(p[0]), EVFILT_READ, EV_ENABLE, 0, 0, 0x55, {}};
+    const Event64* ch = iter == 0 ? nullptr : &en;
+    check(kevent64_call(kq_fd, ch, iter == 0 ? 0 : 1, &ev, 1, 1000) == 1 &&
+              ev.ident == static_cast<uint64_t>(p[0]),
+          "persist-epoll: collect pipe");
+    check(read(p[0], &c, 1) == 1, "persist-epoll: read");
+    KevHold h;
+    check(fd_in_epoll(p[0]) && fd_disarmed_epoll(p[0]),
+          "persist-epoll: fd stays registered and marked disarmed");
+  }
+  Event64 pipe_del{static_cast<uint64_t>(p[0]), EVFILT_READ, EV_DELETE, 0, 0, 0, {}};
+  check(kevent64_call(kq_fd, &pipe_del, 1, nullptr, 0, 0) == 0, "persist-epoll: delete pipe");
+  {
+    KevHold h;
+    check(!fd_in_epoll(p[0]) && !fd_disarmed_epoll(p[0]),
+          "persist-epoll: EV_DELETE clears epoll registration");
+  }
+  fd_closed(p[0]);
+  close(p[0]);
+  close(p[1]);
+  fd_closed(kq_fd);
+  close(kq_fd);
+}
+
 }  // namespace
 }  // namespace kevent
 }  // namespace idroid
@@ -1274,6 +1359,7 @@ int main() {
   idroid::kevent::test_machport_linear_data_buffer_advance();
   idroid::kevent::test_kevent_id_and_workloop_collect_pin();
   idroid::kevent::test_timer_overflow_saturation();
+  idroid::kevent::test_lazy_eventfd_and_persistent_epoll();
   if (idroid::kevent::g_failures) return 1;
   puts("keventactivetest: all ok");
   return 0;

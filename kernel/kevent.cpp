@@ -114,6 +114,8 @@ struct Knote {
 struct Kq {
   bool used;
   bool workq;
+  bool fd_watched;   // true once poll/select/nested kevent observed this kqueue's fd
+  bool fd_signaled;  // true while eventfd holds a pending readability wakeup
   int fd;  // one live descriptor for poll/select; dup shares the same eventfd
   std::atomic<uint32_t> seq;
   std::atomic<uint32_t> waiters;
@@ -316,6 +318,8 @@ void wl_hash_insert(uint64_t id, int kq) {
 int g_epoll = -1;
 constexpr int kSockBits = 65536;
 uint64_t g_sock_connecting[kSockBits / 64];
+uint64_t g_fd_in_epoll[kSockBits / 64];        // non-edge fds currently registered in g_epoll (g_lock)
+uint64_t g_fd_disarmed_epoll[kSockBits / 64];  // subset currently disarmed by EPOLLONESHOT (g_lock)
 auto& g_waiting = g_t->waiting;
 int g_nwaiting;
 uint64_t g_next_socket;
@@ -324,6 +328,8 @@ int g_ntimer_knotes = 0;
 uint64_t g_timer_next_deadline = UINT64_MAX;
 uint64_t g_timer_wake_mono_ns = UINT64_MAX;
 std::atomic<uint64_t> g_ever_tracked_fd[kSockBits / 64];
+std::atomic<uint64_t> g_kq_fd_bits[kSockBits / 64];  // live plain kqueue fds (including dups)
+std::atomic<int> g_kq_high_fds{0};
 std::atomic<int> g_nwaiting_atomic{0};
 std::atomic<uint32_t> g_timer_seq{0};
 bool g_epoll_started, g_timer_started, g_proc_started;  // the helper threads that run (g_lock)
@@ -338,6 +344,59 @@ inline void mark_tracked_fd(int fd) {
 inline bool ever_tracked_fd(int fd) {
   return fd >= 0 && fd < kSockBits &&
          (g_ever_tracked_fd[fd >> 6].load(std::memory_order_acquire) & (1ull << (fd & 63)));
+}
+
+inline bool fd_in_epoll(int fd) {
+  return fd >= 0 && fd < kSockBits && (g_fd_in_epoll[fd >> 6] & (1ull << (fd & 63)));
+}
+
+inline void set_fd_in_epoll(int fd, bool on) {
+  if (fd < 0 || fd >= kSockBits) return;
+  uint64_t bit = 1ull << (fd & 63);
+  if (on) g_fd_in_epoll[fd >> 6] |= bit;
+  else g_fd_in_epoll[fd >> 6] &= ~bit;
+}
+
+inline bool fd_disarmed_epoll(int fd) {
+  return fd >= 0 && fd < kSockBits && (g_fd_disarmed_epoll[fd >> 6] & (1ull << (fd & 63)));
+}
+
+inline void set_fd_disarmed_epoll(int fd, bool on) {
+  if (fd < 0 || fd >= kSockBits) return;
+  uint64_t bit = 1ull << (fd & 63);
+  if (on) g_fd_disarmed_epoll[fd >> 6] |= bit;
+  else g_fd_disarmed_epoll[fd >> 6] &= ~bit;
+}
+
+inline void mark_kq_fd(int fd) {
+  if (fd >= 0 && fd < kSockBits)
+    g_kq_fd_bits[fd >> 6].fetch_or(1ull << (fd & 63), std::memory_order_release);
+  else if (fd >= kSockBits)
+    g_kq_high_fds.fetch_add(1, std::memory_order_release);
+}
+
+inline void unmark_kq_fd(int fd) {
+  if (fd >= 0 && fd < kSockBits)
+    g_kq_fd_bits[fd >> 6].fetch_and(~(1ull << (fd & 63)), std::memory_order_release);
+  else if (fd >= kSockBits)
+    g_kq_high_fds.fetch_sub(1, std::memory_order_release);
+}
+
+inline bool maybe_kq_fd(int fd) {
+  if (fd < 0) return false;
+  if (fd < kSockBits)
+    return (g_kq_fd_bits[fd >> 6].load(std::memory_order_acquire) & (1ull << (fd & 63))) != 0;
+  return g_kq_high_fds.load(std::memory_order_acquire) > 0;
+}
+
+void watch_kq_fd_locked(int queue) {
+  Kq& q = g_kqs[queue];
+  if (q.fd_watched) return;
+  q.fd_watched = true;
+  if (q.fd >= 0 && q.active_head && !q.fd_signaled) {
+    while (eventfd_write(q.fd, 1) < 0 && errno == EINTR) {}
+    q.fd_signaled = true;
+  }
 }
 
 uint64_t mono_now_ns() {
@@ -404,6 +463,7 @@ struct KqPin {
 
 void signal_kq(int kq);
 void kick_timers();
+int kq_from_fd(int fd);
 
 inline void arm_wl_watchdog() {
   if (!g_wl_watch_armed) {
@@ -425,11 +485,12 @@ void active_list_add(int i) {
     k.active_prev = id;
     k.active_next = id;
     g_kqs[k.kq].active_head = id;
-    // poll/select see the nonblocking eventfd. Keep it readable exactly while
-    // the active list is nonempty, including across partial kevent batches.
-    int fd = g_kqs[k.kq].fd;
-    if (fd >= 0) {
-      while (eventfd_write(fd, 1) < 0 && errno == EINTR) {}
+    // poll/select see the nonblocking eventfd. Only maintain its counter once
+    // poll/select or a nested kqueue has actually observed this kqueue's fd.
+    Kq& q = g_kqs[k.kq];
+    if (q.fd >= 0 && q.fd_watched && !q.fd_signaled) {
+      while (eventfd_write(q.fd, 1) < 0 && errno == EINTR) {}
+      q.fd_signaled = true;
     }
   } else {
     uint16_t tail = g_knotes[head - 1].active_prev;
@@ -450,10 +511,11 @@ void active_list_remove(int i) {
     g_kqs[k.kq].active_head = 0;
     // The last removal and first insertion are serialized by g_lock, so
     // clearing readiness cannot eat a concurrent activation.
-    int fd = g_kqs[k.kq].fd;
-    if (fd >= 0) {
+    Kq& q = g_kqs[k.kq];
+    if (q.fd >= 0 && q.fd_signaled) {
       eventfd_t value;
-      while (eventfd_read(fd, &value) < 0 && errno == EINTR) {}
+      while (eventfd_read(q.fd, &value) < 0 && errno == EINTR) {}
+      q.fd_signaled = false;
     }
   } else {
     g_knotes[prev - 1].active_next = next;
@@ -609,13 +671,27 @@ uint32_t epoll_events(const Knote& k) {
 
 void set_epoll_events(int fd, uint32_t events) {
   if (!events) {
-    epoll_ctl(g_epoll, EPOLL_CTL_DEL, fd, nullptr);
+    if (fd < 0 || fd >= kSockBits || fd_in_epoll(fd)) {
+      epoll_ctl(g_epoll, EPOLL_CTL_DEL, fd, nullptr);
+      set_fd_in_epoll(fd, false);
+      set_fd_disarmed_epoll(fd, false);
+    }
     return;
   }
   epoll_event ev{};
   ev.data.fd = fd;
   ev.events = events | EPOLLONESHOT;
-  if (epoll_ctl(g_epoll, EPOLL_CTL_MOD, fd, &ev) != 0) epoll_ctl(g_epoll, EPOLL_CTL_ADD, fd, &ev);
+  set_fd_disarmed_epoll(fd, false);
+  if (fd_in_epoll(fd)) {
+    if (epoll_ctl(g_epoll, EPOLL_CTL_MOD, fd, &ev) == 0) return;
+    if (epoll_ctl(g_epoll, EPOLL_CTL_ADD, fd, &ev) == 0) return;
+    set_fd_in_epoll(fd, false);
+  } else {
+    if (epoll_ctl(g_epoll, EPOLL_CTL_ADD, fd, &ev) == 0 ||
+        (errno == EEXIST && epoll_ctl(g_epoll, EPOLL_CTL_MOD, fd, &ev) == 0)) {
+      set_fd_in_epoll(fd, true);
+    }
+  }
 }
 
 // epoll has one registration per fd. Network.framework watches the same socket
@@ -752,7 +828,11 @@ void* epoll_main(void*) {
         }
         activate(j);
       }
-      set_epoll_events(fd, remaining);
+      // EPOLLONESHOT already disarmed fd; keep bitmap-tracked registrations so the next
+      // re-arm only needs EPOLL_CTL_MOD. Delete high fds immediately so none survive exec.
+      if (remaining) set_epoll_events(fd, remaining);
+      else if (fd >= 0 && fd < kSockBits) set_fd_disarmed_epoll(fd, true);
+      else set_epoll_events(fd, 0);
     }
   }
   return nullptr;
@@ -1217,9 +1297,14 @@ void drop(int i) {
     ipc::clear_ready_hook(port, cookie);
     g_lock.lock();
   }
+  const int efd = static_cast<int>(k.kev.ident);
   if (k.in_epoll) {
     k.in_epoll = false;
-    update_epoll(static_cast<int>(k.kev.ident));
+    update_epoll(efd);
+  } else if ((k.kev.filter == EVFILT_READ || k.kev.filter == EVFILT_WRITE || k.kev.filter == EVFILT_SOCK) &&
+             k.edge_fd < 0 && fd_disarmed_epoll(efd)) {
+    // Disarmed means no other knote on efd is armed in epoll; delete directly without scanning.
+    set_epoll_events(efd, 0);
   }
   detach_knote(i);
   // A posted signal wakes this process's watcher only while it has a signal watch.
@@ -1385,6 +1470,8 @@ int apply(int kq, const Kev& c) {
       case EVFILT_READ:
       case EVFILT_WRITE:
         mark_tracked_fd(static_cast<int>(c.ident));
+        if (int nested = kq_from_fd(static_cast<int>(c.ident)); nested >= 0)
+          watch_kq_fd_locked(nested);
         if (fcntl(static_cast<int>(c.ident), F_GETFD) < 0) { detach_knote(i); return d::EBADF_; }
         if (persistent_edge(c.flags)) {
           int err = watch_edge(i);
@@ -1804,6 +1891,8 @@ void try_reclaim_closed_kq(int kq) {
   if (q.used && !q.workq && q.fd == -2 && !q.knote_head && q.active_refs == 0 &&
       q.waiters.load(std::memory_order_acquire) == 0) {
     q.used = false;
+    q.fd_watched = false;
+    q.fd_signaled = false;
   }
 }
 
@@ -1880,6 +1969,7 @@ void release_queue_fd(int fd) {
   for (auto& entry : g_queue_fds) {
     if (entry.fd != fd) continue;
     int queue = entry.queue;
+    unmark_kq_fd(fd);
     entry = g_queue_fds.back();
     g_queue_fds.pop_back();
     Kq& q = g_kqs[queue];
@@ -2337,6 +2427,7 @@ void fd_duplicated(int from, int to) {
   release_queue_fd(to);
   if (int queue = kq_from_fd(from); queue >= 0) {
     g_queue_fds.push_back({to, queue});
+    mark_kq_fd(to);
     mark_tracked_fd(to);
   }
   forget_socket(to);
@@ -2407,7 +2498,9 @@ void fd_replaced(int fd) {
   if (fd < 0) return;
   KevHold h;
   forget_socket(fd);
-  update_epoll(fd);  // the old file's registration went with it: MOD fails, ADD takes the new one
+  set_fd_in_epoll(fd, false);
+  set_fd_disarmed_epoll(fd, false);
+  update_epoll(fd);  // the old file's registration went with it: ADD takes the new one
   // Loopback conversion replaces every alias, including the edge duplicate.
   // Wait for that duplicate's own dup3 before registering the new socket.
   for (int i = 0; i < g_knote_end; ++i) {
@@ -2473,6 +2566,7 @@ int fd_closed(int fd) {
       drop(i);
     }
   }
+  if (fd_in_epoll(fd)) set_epoll_events(fd, 0);
   return 0;
 }
 
@@ -2504,10 +2598,32 @@ static void reset_queues(bool exec) {
       if (!k.used) continue;
       if (k.exit_watch) proc::unwatch_exit(k.exit_watch);
       if (k.pw_listed && k.kev.filter == EVFILT_PROC) proc::unwatch_proc(static_cast<int32_t>(k.kev.ident));
-      if (k.in_epoll) epoll_ctl(g_epoll, EPOLL_CTL_DEL, static_cast<int>(k.kev.ident), nullptr);
+      if (k.in_epoll) {
+        int efd = static_cast<int>(k.kev.ident);
+        epoll_ctl(g_epoll, EPOLL_CTL_DEL, efd, nullptr);
+        set_fd_in_epoll(efd, false);
+      }
       if (k.edge_fd >= 0) unwatch_edge(k);
     }
+    for (int w = 0; w < kSockBits / 64; ++w) {
+      uint64_t bits = g_fd_in_epoll[w];
+      while (bits) {
+        int bit = __builtin_ctzll(bits);
+        epoll_ctl(g_epoll, EPOLL_CTL_DEL, (w << 6) + bit, nullptr);
+        bits &= bits - 1;
+      }
+      g_fd_in_epoll[w] = 0;
+      g_fd_disarmed_epoll[w] = 0;
+    }
+  } else {
+    for (auto& w : g_fd_in_epoll)
+      if (w) w = 0;
+    for (auto& w : g_fd_disarmed_epoll)
+      if (w) w = 0;
   }
+  for (auto& w : g_kq_fd_bits)
+    if (w.load(std::memory_order_relaxed)) w.store(0, std::memory_order_relaxed);
+  g_kq_high_fds.store(0, std::memory_order_relaxed);
   for (int i = 0; i < g_edge_fd_count; ++i) close(g_edge_fds[i]);
   g_edge_fd_count = 0;
   g_pw_head = g_pw_tail = 0;
@@ -2542,6 +2658,8 @@ static void reset_queues(bool exec) {
         if (!q.used) continue;
         q.used = false;
         q.workq = false;
+        q.fd_watched = false;
+        q.fd_signaled = false;
         q.fd = -1;
         q.knote_head = 0;
         q.active_head = 0;
@@ -2609,8 +2727,15 @@ bool watch_network(int fd) {
 }
 
 bool is_kqueue(int fd) {
+  if (!maybe_kq_fd(fd)) return false;
   KevHold h;
   return kq_from_fd(fd) >= 0;
+}
+
+void prepare_poll_fd(int fd) {
+  if (!maybe_kq_fd(fd)) return;
+  KevHold h;
+  if (int queue = kq_from_fd(fd); queue >= 0) watch_kq_fd_locked(queue);
 }
 
 trap::Sys kqueue_create() {
@@ -2626,8 +2751,11 @@ trap::Sys kqueue_create() {
       if (fd < 0) return trap::Sys::fail(d::EMFILE_);
       g_kqs[i].used = true;
       g_kqs[i].workq = false;
+      g_kqs[i].fd_watched = false;
+      g_kqs[i].fd_signaled = false;
       g_kqs[i].fd = fd;
       g_queue_fds.push_back({fd, i});
+      mark_kq_fd(fd);
       g_kqs[i].knote_head = 0;
       g_kqs[i].active_head = 0;
       g_kqs[i].active_refs = 0;
