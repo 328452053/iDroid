@@ -2266,6 +2266,7 @@ int main() {
   });
   Val camera = Val::dictOf({
       {"name", Val("iDroidCamera")}, {"class", Val("AppleCamera")}, {"id", Val(5)},
+      {"planes", Val(1)},
       {"chain", Val::arrOf({Val("AppleCamera"), Val("IOService")})},
   });
   Val powerSource = Val::dictOf({
@@ -2503,7 +2504,15 @@ int main() {
     if (child == 0) {
       gpu::available = true;
       gpu::excluded = excluded;
-      _exit(ask(2860, 0, cameraClass) == (excluded ? notFound : 0) ? 0 : 1);
+      gpu::hosted = true;
+      if (ask(2860, 0, cameraClass) != (excluded ? notFound : 0)) _exit(1);
+      std::string match;
+      putCStr(match, "<dict><key>IOProviderClass</key><string>AppleCamera</string></dict>");
+      auto cameraFound = [&] { return ask_port(2873, mig::Kobj::kIoMain, 0, match) != ~0ull; };
+      if (cameraFound() == excluded) _exit(2);
+      // A relaunched cameracaptured uses the same registry after gpu-host exits.
+      gpu::hosted = false;
+      _exit(cameraFound() ? 3 : 0);
     }
     int status = 0;
     expect(excluded ? "camera excluded" : "camera accelerated",
