@@ -150,6 +150,17 @@ STUBS["android.content.Context"] = STUBS["android.content.Context"].replace(
     if (type == android.net.wifi.WifiManager.class) return type.cast(wm);"""
 )
 STUBS["android.util.Log"] += "public static int i(String t, String s) { return 0; }"
+STUBS["android.net.wifi.WifiManager"] += """
+    public MulticastLock lastMulticastLock;
+    public static class MulticastLock {
+        private boolean held;
+        public void setReferenceCounted(boolean refCounted) {}
+        public void acquire() { held = true; }
+        public void release() { held = false; }
+        public boolean isHeld() { return held; }
+    }
+    public MulticastLock createMulticastLock(String tag) { return lastMulticastLock = new MulticastLock(); }
+"""
 STUBS["android.net.LocalSocket"] += """
     public static final int SOCKET_STREAM = 1;
     public LocalSocket(int type) {}
@@ -244,6 +255,8 @@ public class RequestReplay {
         check(CarPlay.route() == null);
         ready(current);
         check(CarPlay.route() != null && CarPlay.route().network == wifi && CarPlay.route().session == next);
+        android.net.wifi.WifiManager wm = app.getSystemService(android.net.wifi.WifiManager.class);
+        check(wm.lastMulticastLock != null && wm.lastMulticastLock.isHeld());
         CarPlay.leave(pending);
         CarPlay.approve(pending);
         old.onLost(wifi);
@@ -252,11 +265,11 @@ public class RequestReplay {
         check(third.joining() && !second.joining());
         CarPlay.stop();
         check(CarPlay.requestSession() == 0 && cm.registered.isEmpty() && !third.joining());
+        check(!wm.lastMulticastLock.isHeld());
         CarPlay.configure(app, true);
         firstBoot.handoff("test", "test-only", "192.0.2.1", 7000);
         ready(current);
         check(CarPlay.requestSession() == 0 && CarPlay.route() == null && cm.requests == 2);
-
         BluetoothHandoff.Target declined = CarPlay.handoffTarget();
         CarPlay.approve(select(declined));
         check(declined.joining());
@@ -266,9 +279,18 @@ public class RequestReplay {
         BluetoothHandoff.Target lost = CarPlay.handoffTarget();
         CarPlay.approve(select(lost));
         ready(cm.callback);
-        check(lost.joining());
+        check(lost.joining() && wm.lastMulticastLock != null && wm.lastMulticastLock.isHeld());
         cm.callback.onLost(wifi);
-        check(!lost.joining());
+        check(!lost.joining() && CarPlay.route() == null && !wm.lastMulticastLock.isHeld());
+
+        // A request for another network ends the active link, and the lock with it.
+        BluetoothHandoff.Target replaced = CarPlay.handoffTarget();
+        CarPlay.approve(select(replaced));
+        ready(cm.callback);
+        check(CarPlay.route() != null && wm.lastMulticastLock.isHeld());
+        CarPlay.handoffTarget().handoff("DIRECT-OTHER", "pass1234", "192.0.2.9", 7000);
+        check(CarPlay.route() == null && !replaced.joining() && !wm.lastMulticastLock.isHeld());
+        CarPlay.leave(CarPlay.requestSession());
 
         // The accessory's channel is where Android looks first; none or an unknown one adds no hint.
         int[] named = {6, 0, 200};

@@ -49,6 +49,7 @@ final class CarPlay {
     private final Object joinLock = new Object();
     private volatile Request request; // written only on the main handler
     private volatile Link link;
+    private WifiManager.MulticastLock multicastLock;
     private boolean failureListenerRegistered;
     private final WifiManager.LocalOnlyConnectionFailureListener failureListener = this::onLocalOnlyFailure;
     private String lastReadySsid;
@@ -89,6 +90,27 @@ final class CarPlay {
         }
     }
 
+    private synchronized void acquireMulticastLock() {
+        if (current != this || wm == null) return;
+        try {
+            if (multicastLock == null) {
+                multicastLock = wm.createMulticastLock("idroid-carplay-mdns");
+                multicastLock.setReferenceCounted(false);
+            }
+            if (!multicastLock.isHeld()) multicastLock.acquire();
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "Unable to acquire CarPlay multicast lock");
+        }
+    }
+
+    private synchronized void releaseMulticastLock() {
+        if (multicastLock != null) {
+            try {
+                if (multicastLock.isHeld()) multicastLock.release();
+            } catch (RuntimeException ignored) { }
+        }
+    }
+
     static synchronized void configure(Context c, boolean enable) {
         stop();
         if (enable && Build.VERSION.SDK_INT >= 36 && BluetoothLink.supported(c)) {
@@ -106,6 +128,7 @@ final class CarPlay {
         if (old == null) return;
         current = null;
         old.link = null;
+        old.releaseMulticastLock();
         old.closeServer();
         old.unregisterFailureListener();
         old.main.post(() -> old.release(old.request));
@@ -400,6 +423,7 @@ final class CarPlay {
     }
 
     private void cleanupRequest(Request expected) {
+        releaseMulticastLock();
         main.removeCallbacks(expected.expiry);
         if (expected.pendingRetry != null) {
             main.removeCallbacks(expected.pendingRetry);
@@ -548,10 +572,12 @@ final class CarPlay {
                 spec = null;
                 lastReadySsid = ssid;
                 lastReadyHidden = hidden;
+                acquireMulticastLock();
                 if (link == null) Log.i(TAG, "Head unit network ready");
                 link = new Link(network, caps, props, ssid, resolvedPeer, session);
             } else {
                 link = null;
+                releaseMulticastLock();
                 waitForAddress();
             }
             WifiLink.refresh();
