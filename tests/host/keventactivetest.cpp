@@ -1088,6 +1088,176 @@ void test_udata_and_user_data() {
   close(kq_fd);
 }
 
+void test_machport_linear_data_buffer_advance() {
+  ipc::mock_reset();
+  auto kr = kqueue_create();
+  check(!kr.err && kr.v0 > 0, "linear-buf: kqueue_create");
+  int kq_fd = static_cast<int>(kr.v0);
+
+  // Two 24-byte messages with default 8-byte trailer = 32 bytes each (64 bytes total).
+  alignas(8) uint8_t data[64]{};
+  ipc::mock_set_msgs(41, 1);
+  ipc::mock_set_msgs(42, 1);
+  Kev adds[2]{};
+  adds[0].ident = 41;
+  adds[0].filter = EVFILT_MACHPORT;
+  adds[0].flags = EV_ADD | EV_ENABLE | EV_DISPATCH;
+  adds[0].fflags = MACH_RCV_MSG;
+  adds[1].ident = 42;
+  adds[1].filter = EVFILT_MACHPORT;
+  adds[1].flags = EV_ADD | EV_ENABLE | EV_DISPATCH;
+  adds[1].fflags = MACH_RCV_MSG;
+
+  Kev out[2]{};
+  uint64_t avail = sizeof data;
+  uint64_t args[8] = {
+      static_cast<uint64_t>(kq_fd),
+      reinterpret_cast<uint64_t>(adds),
+      2,
+      reinterpret_cast<uint64_t>(out),
+      2,
+      reinterpret_cast<uint64_t>(data),
+      reinterpret_cast<uint64_t>(&avail),
+      KEVENT_FLAG_IMMEDIATE,
+  };
+  trap::Ctx ctx{};
+  auto r = kevent(ctx, 374, args);
+  const uint64_t base = reinterpret_cast<uint64_t>(data);
+  check(!r.err && r.v0 == 2, "linear-buf: delivers 2 messages");
+  check(out[0].fflags == 0 && out[1].fflags == 0, "linear-buf: no receive errors");
+  check(out[0].ext[0] == base && out[1].ext[0] == base + 32,
+        "linear-buf: advances data_bottom between messages");
+  check(avail == 0, "linear-buf: reports 0 bytes remaining");
+
+  fd_closed(kq_fd);
+  close(kq_fd);
+}
+
+void test_kevent_id_and_workloop_collect_pin() {
+  ipc::mock_reset();
+  static constexpr uint64_t id1 = 0x7f00021;
+  static constexpr uint64_t id2 = 0x7f00022;
+  static int slot1 = -1;
+  static int slot2 = -1;
+  ipc::mock_set_msgs(92, 0);
+
+  // kevent_id (syscall 375) must pin the workloop while apply() drops g_lock for ipc::peek().
+  slot1 = -1;
+  {
+    KevHold h;
+    slot1 = find_workloop(id1, true);
+    check(slot1 >= 0, "wl-pin: allocate workloop for kevent_id");
+    if (slot1 >= 0) {
+      Kev add{};
+      add.ident = 92;
+      add.filter = EVFILT_MACHPORT;
+      add.flags = EV_ADD | EV_DISABLE;
+      check(!apply(slot1, add), "wl-pin: register disabled machport");
+    }
+  }
+  ipc::on_identity = [] {
+    KevHold nested;
+    int old = find(slot1, 92, EVFILT_MACHPORT, 0, false);
+    if (old >= 0) drop(old);
+    reclaim_workloops();
+    check(find_workloop(id1, false) == slot1,
+          "wl-pin: kevent_id keeps workloop pinned across lock drop");
+  };
+  Kev en{};
+  en.ident = 92;
+  en.filter = EVFILT_MACHPORT;
+  en.flags = EV_ENABLE;
+  uint64_t args[8] = {id1, reinterpret_cast<uint64_t>(&en), 1, 0, 0, 0, 0, 0};
+  trap::Ctx ctx{};
+  auto r = kevent(ctx, 375, args);
+  check(!r.err && !ipc::on_identity, "wl-pin: kevent_id completed");
+  {
+    KevHold h;
+    check(slot1 >= 0 && g_kqs[slot1].active_refs == 0,
+          "wl-pin: kevent_id releases active_refs pin");
+    reclaim_workloops();
+    check(find_workloop(id1, false) < 0, "wl-pin: unpinned workloop can be reclaimed");
+  }
+
+  // workloop_collect() must also pin the workloop across apply() lock drops.
+  slot2 = -1;
+  {
+    KevHold h;
+    slot2 = find_workloop(id2, true);
+    check(slot2 >= 0, "wl-pin: allocate workloop for workloop_collect");
+    if (slot2 >= 0) {
+      Kev add{};
+      add.ident = 92;
+      add.filter = EVFILT_MACHPORT;
+      add.flags = EV_ADD | EV_DISABLE;
+      check(!apply(slot2, add), "wl-pin: register disabled machport for collect");
+    }
+  }
+  ipc::on_identity = [] {
+    KevHold nested;
+    int old = find(slot2, 92, EVFILT_MACHPORT, 0, false);
+    if (old >= 0) drop(old);
+    reclaim_workloops();
+    check(find_workloop(id2, false) == slot2,
+          "wl-pin: workloop_collect keeps workloop pinned across lock drop");
+  };
+  struct {
+    uint64_t id_slot;
+    Kev evs[16];
+  } batch{};
+  uint64_t left = 0;
+  int n = workloop_collect(id2, reinterpret_cast<uint64_t>(&en), 1,
+                           reinterpret_cast<uint64_t>(batch.evs), 0, 0, &left, false, 0x333);
+  check(n == 0 && !ipc::on_identity, "wl-pin: workloop_collect completed");
+  {
+    KevHold h;
+    check(slot2 >= 0 && g_kqs[slot2].active_refs == 0,
+          "wl-pin: workloop_collect releases active_refs pin");
+    reclaim_workloops();
+    check(find_workloop(id2, false) < 0, "wl-pin: workloop_collect workloop reclaimed after exit");
+  }
+}
+
+void test_timer_overflow_saturation() {
+  check(ns_to_abs(static_cast<uint64_t>(INT64_MAX)) > ns_to_abs(1000000000ull),
+        "timer-overflow: ns_to_abs(INT64_MAX) does not wrap");
+  check(abs_to_ns(UINT64_MAX) == UINT64_MAX, "timer-overflow: abs_to_ns saturates");
+
+  auto kr = kqueue_create();
+  check(!kr.err && kr.v0 > 0, "timer-overflow: kqueue_create");
+  int kq_fd = static_cast<int>(kr.v0);
+  int kq = kq_slot_of(kq_fd);
+
+  // Large NOTE_NSECONDS and NOTE_SECONDS timers must saturate instead of wrapping and firing now.
+  constexpr int64_t kWrapNearZeroSeconds =
+      static_cast<int64_t>((UINT64_MAX / 1000000000ull) + 1);
+  Event64 timers[3]{
+      {501, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0x4 /*NOTE_NSECONDS*/, INT64_MAX, 0, {}},
+      {502, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0x1 /*NOTE_SECONDS*/, INT64_MAX, 0, {}},
+      {503, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0x1 /*NOTE_SECONDS*/, kWrapNearZeroSeconds, 0, {}},
+  };
+  check(kevent64_call(kq_fd, timers, 3, nullptr, 0, 0) == 0,
+        "timer-overflow: register large timers");
+  {
+    KevHold h;
+    const uint64_t now = commpage::absolute_time();
+    int i1 = find(kq, 501, EVFILT_TIMER, 0, false);
+    int i2 = find(kq, 502, EVFILT_TIMER, 0, false);
+    int i3 = find(kq, 503, EVFILT_TIMER, 0, false);
+    check(i1 >= 0 && g_knotes[i1].deadline > now + ns_to_abs(1000000000ull),
+          "timer-overflow: NOTE_NSECONDS INT64_MAX stays far in the future");
+    check(i2 >= 0 && g_knotes[i2].deadline >= ns_to_abs(UINT64_MAX) &&
+              g_knotes[i2].deadline >= now + ns_to_abs(1000000000ull),
+          "timer-overflow: NOTE_SECONDS INT64_MAX saturates without wrapping");
+    check(i3 >= 0 && g_knotes[i3].deadline >= ns_to_abs(UINT64_MAX) &&
+              g_knotes[i3].deadline >= now + ns_to_abs(1000000000ull),
+          "timer-overflow: NOTE_SECONDS wrap-near-zero saturates without wrapping");
+  }
+
+  fd_closed(kq_fd);
+  close(kq_fd);
+}
+
 }  // namespace
 }  // namespace kevent
 }  // namespace idroid
@@ -1101,6 +1271,9 @@ int main() {
   idroid::kevent::test_readd_pins_workloop();
   idroid::kevent::test_reset_after_fork();
   idroid::kevent::test_udata_and_user_data();
+  idroid::kevent::test_machport_linear_data_buffer_advance();
+  idroid::kevent::test_kevent_id_and_workloop_collect_pin();
+  idroid::kevent::test_timer_overflow_saturation();
   if (idroid::kevent::g_failures) return 1;
   puts("keventactivetest: all ok");
   return 0;

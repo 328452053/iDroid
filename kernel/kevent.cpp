@@ -347,12 +347,15 @@ uint64_t mono_now_ns() {
 }
 
 uint64_t abs_to_ns(uint64_t ticks) {
-  return static_cast<uint64_t>((static_cast<__uint128_t>(ticks) * commpage::kTimebaseNumer) /
-                               commpage::kTimebaseDenom);
+  return commpage::ticks_to_ns_saturating(ticks);
 }
 
 uint64_t saturating_add(uint64_t a, uint64_t b) {
   return b > UINT64_MAX - a ? UINT64_MAX : a + b;
+}
+
+uint64_t mul_saturating(uint64_t a, uint64_t b) {
+  return b && a > UINT64_MAX / b ? UINT64_MAX : a * b;
 }
 
 inline void sync_waiting_count() {
@@ -379,7 +382,25 @@ void timer_list_remove(int i) {
   k.timer_pos = -1;
 }
 
-uint64_t ns_to_abs(uint64_t ns) { return ns * commpage::kTimebaseDenom / commpage::kTimebaseNumer; }
+uint64_t ns_to_abs(uint64_t ns) {
+  const __uint128_t ticks =
+      (static_cast<__uint128_t>(ns) * commpage::kTimebaseDenom) / commpage::kTimebaseNumer;
+  return ticks > UINT64_MAX ? UINT64_MAX : static_cast<uint64_t>(ticks);
+}
+
+// Pins a queue slot while g_lock may be dropped so reclaim_workloops() /
+// reclaim_closed_kqs() cannot recycle the slot mid-operation.
+struct KqPin {
+  int kq;
+  explicit KqPin(int q) : kq(q) {
+    if (kq >= 0) ++g_kqs[kq].active_refs;
+  }
+  ~KqPin() {
+    if (kq >= 0) --g_kqs[kq].active_refs;
+  }
+  KqPin(const KqPin&) = delete;
+  KqPin& operator=(const KqPin&) = delete;
+};
 
 void signal_kq(int kq);
 void kick_timers();
@@ -1126,24 +1147,29 @@ void timer_set(int i) {
   k.kev.flags |= EV_CLEAR;
   if (f & 0x8) k.kev.flags |= EV_ONESHOT;  // NOTE_ABSOLUTE has no interval
   uint64_t ticks;
-  if (f & 0x100) ticks = static_cast<uint64_t>(v);                         // NOTE_MACHTIME
-  else if (f & 0x4) ticks = ns_to_abs(static_cast<uint64_t>(v));           // NOTE_NSECONDS
-  else if (f & 0x2) ticks = ns_to_abs(static_cast<uint64_t>(v) * 1000);    // NOTE_USECONDS
-  else if (f & 0x1) ticks = ns_to_abs(static_cast<uint64_t>(v) * 1000000000);  // NOTE_SECONDS
-  else ticks = ns_to_abs(static_cast<uint64_t>(v) * 1000000);               // milliseconds
+  const uint64_t uv = static_cast<uint64_t>(v);
+  if (f & 0x100) ticks = uv;                                               // NOTE_MACHTIME
+  else if (f & 0x4) ticks = ns_to_abs(uv);                                 // NOTE_NSECONDS
+  else if (f & 0x2) ticks = ns_to_abs(mul_saturating(uv, 1000ull));        // NOTE_USECONDS
+  else if (f & 0x1) ticks = ns_to_abs(mul_saturating(uv, 1000000000ull));  // NOTE_SECONDS
+  else ticks = ns_to_abs(mul_saturating(uv, 1000000ull));                  // milliseconds
   if (f & 0x8) {  // NOTE_ABSOLUTE
     if (f & 0x100) k.deadline = ticks ? ticks : 1;
     else {
       // absolute in wall-clock units: convert from now
       struct timespec ts;
       clock_gettime(CLOCK_REALTIME, &ts);
-      uint64_t now_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000 + ts.tv_nsec;
-      uint64_t target = (f & 0x4) ? v : (f & 0x2) ? v * 1000ull : (f & 0x1) ? v * 1000000000ull : v * 1000000ull;
-      k.deadline = commpage::absolute_time() + (target > now_ns ? ns_to_abs(target - now_ns) : 0);
+      uint64_t now_ns = static_cast<uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<uint64_t>(ts.tv_nsec);
+      uint64_t target = (f & 0x4) ? uv
+                      : (f & 0x2) ? mul_saturating(uv, 1000ull)
+                      : (f & 0x1) ? mul_saturating(uv, 1000000000ull)
+                                  : mul_saturating(uv, 1000000ull);
+      k.deadline = saturating_add(commpage::absolute_time(),
+                                  target > now_ns ? ns_to_abs(target - now_ns) : 0);
     }
     k.interval = 0;
   } else {
-    k.deadline = commpage::absolute_time() + ticks;
+    k.deadline = saturating_add(commpage::absolute_time(), ticks);
     k.interval = (k.kev.flags & EV_ONESHOT) ? 0 : ticks;
   }
   k.fired = 0;
@@ -1533,7 +1559,7 @@ int send_space(int fd) {
 }
 
 // Called with g_lock held; may drop it to receive a message.
-bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool stack_data) {
+bool produce(int i, Kev* out, uint64_t* data_top, uint64_t* data_bottom, bool stack_data) {
   Knote& k = g_knotes[i];
   *out = k.kev;
   out->flags = static_cast<uint16_t>(k.kev.flags & (EV_EOF | EV_ONESHOT | EV_CLEAR | EV_DISPATCH | EV_UDATA_SPECIFIC));
@@ -1603,14 +1629,16 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
       // the knote stays active unless nothing arrived since.
       uint32_t seen = k.activations;
       if (k.kev.fflags & MACH_RCV_MSG) {
-        const bool use_data_out = !k.kev.ext[1] && data_top;
-        uint64_t buf = k.kev.ext[0];
-        uint32_t cap = k.kev.ext[1] > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(k.kev.ext[1]);
+        const uint64_t ext0 = k.kev.ext[0];
+        const uint64_t ext1 = k.kev.ext[1];
+        const bool use_data_out = !ext1 && data_top && data_bottom;
+        uint64_t buf = ext0;
+        uint32_t cap = ext1 > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(ext1);
         uint64_t opts = k.kev.fflags | 0x4 /*LARGE*/;
         if (use_data_out) {
-          const uint64_t room = *data_top > data_bottom ? *data_top - data_bottom : 0;
+          const uint64_t room = *data_top > *data_bottom ? *data_top - *data_bottom : 0;
           cap = room > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(room);
-          buf = data_bottom;  // filled from the bottom, then moved to the top
+          buf = *data_bottom;  // filled from the bottom, then moved to the top if stack_data
         }
         temp_unlock();
         uint32_t got = 0;
@@ -1622,14 +1650,14 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
           sync_active(i);
           return false;
         }
-        if (r == 0 && stack_data && use_data_out) {
-          const uint64_t room = *data_top > data_bottom ? *data_top - data_bottom : 0;
+        if (r == 0 && use_data_out) {
+          const uint64_t room = *data_top > *data_bottom ? *data_top - *data_bottom : 0;
           const uint64_t full = uint64_t{got} + ipc::trailer_size(opts);
           if (full > room) {
             r = 0x10004008;  // MACH_RCV_INVALID_DATA
-          } else {
+          } else if (stack_data) {
             uint64_t dst = (*data_top - full) & ~7ull;
-            if (dst < data_bottom) dst = data_bottom;
+            if (dst < *data_bottom) dst = *data_bottom;
             if (dst == buf) {
               *data_top = dst;
             } else {
@@ -1641,10 +1669,14 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t data_bottom, bool sta
                 r = 0x10004008;  // MACH_RCV_INVALID_DATA
               }
             }
+          } else {
+            const uint64_t next = saturating_add(buf, full);
+            const uint64_t aligned = next <= UINT64_MAX - 7ull ? ((next + 7ull) & ~7ull) : next;
+            *data_bottom = aligned < *data_top ? aligned : *data_top;
           }
         }
         if (r) ILOG(kMissing, "machport knote %#x: receive %#llx (cap %u got %u, stack %d, ext %#llx/%#llx)", name,
-                    (unsigned long long)r, cap, got, stack_data, (unsigned long long)k.kev.ext[0], (unsigned long long)k.kev.ext[1]);
+                    (unsigned long long)r, cap, got, stack_data, (unsigned long long)ext0, (unsigned long long)ext1);
         out->fflags = static_cast<uint32_t>(r);
         out->ext[0] = r == 0 ? buf : 0;
         out->ext[1] = r == 0 || r == 0x10004004 ? got : 0;
@@ -1775,7 +1807,7 @@ void try_reclaim_closed_kq(int kq) {
   }
 }
 
-int collect(int kq, Kev* out, int max, uint64_t* data_top, uint64_t data_bottom, bool stack_data,
+int collect(int kq, Kev* out, int max, uint64_t* data_top, uint64_t* data_bottom, bool stack_data,
             int manager = -1, bool skip_wl = false) {
   if (max <= 0) return 0;
   int cands[128];
@@ -2179,6 +2211,11 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
                      uint32_t thread) {
   KevHold h;
   int kq = find_workloop(id, true);
+  if (kq < 0) {
+    *data_left = data_size;
+    return 0;
+  }
+  KqPin pin(kq);
   // One servicer at a time: another thread finds nothing to do. Its request is spent
   // (the servicer rescans for work when it finishes), or later activations would see
   // a request outstanding forever and never ask for a thread. Its changes still apply:
@@ -2212,6 +2249,7 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
   // A thread request fires once per poke (EV_ADD|EV_ENABLE); one still registered at
   // return does not ask for another round by itself.
   (void)returning;
+  uint64_t bottom = data_buf;
   uint64_t top = data_buf + data_size;
   Kev evs[16];
   for (int i = 0; i < nerr; ++i) evs[i] = errs[i];
@@ -2234,7 +2272,7 @@ int workloop_collect(uint64_t id, uint64_t changes, int nchanges, uint64_t list,
   // Owned by another thread: its thread request waits for the owner (XNU binds no
   // servicer then); other events still go to this thread.
   const bool skip_wl = q.owner && q.owner != thread;
-  int n = nerr + collect(kq, evs + nerr, 16 - nerr, &top, data_buf, true, -1, skip_wl);
+  int n = nerr + collect(kq, evs + nerr, 16 - nerr, &top, &bottom, true, -1, skip_wl);
   q.servicing = n > 0;
   q.servicer = n > 0 ? thread : 0;
   if (q.servicing) arm_wl_watchdog();
@@ -2655,6 +2693,7 @@ trap::Sys kevent(trap::Ctx&, int which, const uint64_t* a) {
     if (!start_threads()) return trap::Sys::fail(d::ENOMEM_);
     int wkq = find_workloop(a[0], true);
     if (wkq < 0) return trap::Sys::fail(d::ENOMEM_);
+    KqPin pin(wkq);
     for (int i = 0; i < nchanges; ++i) {
       Kev ch;
       if (!load(a[1] + static_cast<uint64_t>(i) * 72, 374, &ch)) return trap::Sys::fail(d::EFAULT_);
@@ -2811,7 +2850,8 @@ trap::Sys kevent(trap::Ctx&, int which, const uint64_t* a) {
         // at (a drained descriptor, armed again) or not taken; its activation then ends
         // the wait at once and the queue is looked at again.
         seq = g_kqs[kq].seq.load(std::memory_order_relaxed);
-        n = collect(kq, evs, max, data_top ? &data_top : nullptr, data_bottom, flags & KEVENT_FLAG_STACK_DATA);
+        n = collect(kq, evs, max, data_top ? &data_top : nullptr,
+                    data_top ? &data_bottom : nullptr, flags & KEVENT_FLAG_STACK_DATA);
         if (n == 0) {
           if (g_kqs[kq].fd == -2) {
             is_closed = true;
@@ -2910,8 +2950,9 @@ int workq_collect(uint64_t changes, int nchanges, uint64_t list, uint64_t data_b
     int err = apply(kq, ch);
     if (err) ILOG(kMissing, "workq kevent change ident %llu filter %d: errno %d", (unsigned long long)ch.ident, ch.filter, err);
   }
+  uint64_t bottom = data_buf;
   uint64_t top = data_buf + data_size;
-  int n = nerr + collect(kq, evs + nerr, 16 - nerr, &top, data_buf, true, manager ? 1 : 0);
+  int n = nerr + collect(kq, evs + nerr, 16 - nerr, &top, &bottom, true, manager ? 1 : 0);
   if (pending) *pending = workq_pending_locked(manager);
   if (n && !trap::copy_out(list, evs, static_cast<size_t>(n) * 72)) {
     *data_left = top - data_buf;
