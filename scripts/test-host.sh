@@ -19,6 +19,7 @@ PREBUILT_TESTS="
   bluetoothtest
   bsdlocktest
   bsdproctest
+  countertest
   credtest
   darwintest
   deviceidtest
@@ -131,6 +132,7 @@ HOST_TESTS="
   akstest
   acmtest
   commpagetest
+  countertest
   aiotest
   shareabletest
   threadinfotest
@@ -323,6 +325,7 @@ if [ -x "$CXX" ]; then
   link_test akstest        tests/host/akstest.cpp
   link_test acmtest        tests/host/acmtest.cpp
   link_test commpagetest   tests/host/commpagetest.cpp "$OBJ/commpage.o" "$OBJ/counter.o"
+  link_test countertest    tests/host/countertest.cpp "$OBJ/counter.o"
   link_test aiotest        tests/host/aiotest.cpp "$OBJ/bsd_aio.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o"
   link_test shareabletest  tests/host/shareabletest.cpp "$OBJ/vm.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test vmforktest     tests/host/vmforktest.cpp "$OBJ/vm.o" "$OBJ/shm.o" "$OBJ/counter.o"
@@ -612,6 +615,10 @@ fi
 if [ "$TARGET" = local ] && [ ! -x build/host/commpagetest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
     tests/host/commpagetest.cpp kernel/commpage.cpp kernel/counter.cpp -o build/host/commpagetest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/countertest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+    tests/host/countertest.cpp kernel/counter.cpp -o build/host/countertest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/aiotest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
