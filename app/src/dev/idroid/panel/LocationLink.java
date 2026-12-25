@@ -132,38 +132,60 @@ final class LocationLink {
             @Override
             public void onProviderDisabled(String provider) {}
         };
+        boolean fine = c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        boolean hasFused = Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER);
+        java.util.List<String> available = lm.getAllProviders();
         boolean any = false;
-        try {
-            // During active CarPlay display streaming, pair direct GNSS (GPS_PROVIDER) for 1 Hz
-            // speed/course updates with FUSED_PROVIDER fallback for tunnels and garages.
-            String[] providers;
-            if (carPlayNav) {
-                providers = Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER)
-                        ? new String[] {LocationManager.GPS_PROVIDER, LocationManager.FUSED_PROVIDER}
-                        : new String[] {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
-            } else {
-                // The fused provider (Android 12) is GPS and the networks together; else each.
-                providers = Build.VERSION.SDK_INT >= 31 && lm.hasProvider(LocationManager.FUSED_PROVIDER)
-                        ? new String[] {LocationManager.FUSED_PROVIDER}
-                        : new String[] {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
-            }
-            Location best = null;
+        Location best = null;
+        // During active CarPlay display streaming, pair direct GNSS (GPS_PROVIDER) for 1 Hz
+        // speed/course updates with FUSED_PROVIDER fallback for tunnels and garages. If fine
+        // permission is held and FUSED_PROVIDER fails or is missing during CarPlay, fall back
+        // to NETWORK_PROVIDER even when GPS registration succeeded. Otherwise try fused first
+        // when available (Android 12+), falling back to direct providers if registration fails.
+        // Isolate per-provider errors so coarse-only users or a failing provider never drop
+        // other working providers or an earlier last-known fix.
+        boolean fusedOk = false;
+        String[][] passes = carPlayNav
+                ? new String[][] {
+                    hasFused
+                            ? (fine
+                                    ? new String[] {LocationManager.GPS_PROVIDER, LocationManager.FUSED_PROVIDER}
+                                    : new String[] {LocationManager.FUSED_PROVIDER})
+                            : LocationProviders.direct(fine, Build.VERSION.SDK_INT),
+                    hasFused
+                            ? (fine
+                                    ? new String[] {LocationManager.NETWORK_PROVIDER}
+                                    : LocationProviders.direct(false, Build.VERSION.SDK_INT))
+                            : new String[0],
+                }
+                : new String[][] {
+                    LocationProviders.primary(hasFused, fine, Build.VERSION.SDK_INT),
+                    LocationProviders.fallback(hasFused, fine, Build.VERSION.SDK_INT),
+                };
+        for (int pass = 0; pass < passes.length; pass++) {
+            String[] providers = passes[pass];
+            boolean runCarPlayFallback = pass > 0 && carPlayNav && hasFused && fine && !fusedOk;
+            if ((any && !runCarPlayFallback) || providers.length == 0) continue;
             for (String p : providers) {
-                if (!lm.getAllProviders().contains(p)) continue;
-                lm.requestLocationUpdates(p, INTERVAL_MS, 0f, l, Looper.getMainLooper());
-                any = true;
-                if (resetFilter) {
-                    Location known = lm.getLastKnownLocation(p);
-                    // The newest by when each was made (the clock the record carries, not the
-                    // wall clock, which may have been set since).
-                    if (known != null && (best == null || known.getElapsedRealtimeNanos() > best.getElapsedRealtimeNanos()))
-                        best = known;
+                if (available == null || !available.contains(p)) continue;
+                try {
+                    lm.requestLocationUpdates(p, INTERVAL_MS, 0f, l, Looper.getMainLooper());
+                    any = true;
+                    if (LocationManager.FUSED_PROVIDER.equals(p)) fusedOk = true;
+                    if (resetFilter) {
+                        Location known = lm.getLastKnownLocation(p);
+                        // The newest by when each was made (the clock the record carries, not the
+                        // wall clock, which may have been set since).
+                        if (known != null && (best == null || known.getElapsedRealtimeNanos() > best.getElapsedRealtimeNanos()))
+                            best = known;
+                    }
+                } catch (SecurityException | IllegalArgumentException e) {
+                    Log.w(TAG, "no location updates from " + p, e);
                 }
             }
-            if (best != null) send(app, best);  // something at once, until the first fresh fix
-        } catch (SecurityException | IllegalArgumentException e) {
-            Log.w(TAG, "no location updates", e);
         }
+        if (best != null) send(app, best);  // something at once, until the first fresh fix
         if (any) {
             activeApp = app;
             listener = l;
