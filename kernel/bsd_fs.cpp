@@ -3229,16 +3229,19 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
     // umask_extended(newmask, xsecurity): XNU sets the mask and does not look at xsecurity, so
     // not even a filesec of another magic fails it. mkfifo_extended(path, uid, gid, mode,
     // xsecurity): as mkdir_extended, the ACL is checked and not kept, uid and gid only audited.
+    // mkfifoat(fd, path, mode): mkfifo with the name looked up from a directory's descriptor,
+    // as mkdirat is to mkdir.
     case B_umask: case B_umask_extended:
       *out = Sys::ok(umask(static_cast<mode_t>(a[0])));
       return true;
-    case B_mkfifo: case B_mkfifo_extended: {
+    case B_mkfifo: case B_mkfifo_extended: case B_mkfifoat: {
+      const bool isat = n == B_mkfifoat;
       if (n == B_mkfifo_extended && (e = copy_in_filesec(a[4]))) { *out = Sys::fail(e); return true; }
-      if ((e = copy_in_path(a[0], gpath)) || (e = path::resolve(gpath, false, hp))) { *out = Sys::fail(e); return true; }
+      if ((e = at(isat ? static_cast<int64_t>(a[0]) : d::AT_FDCWD_, a[isat ? 1 : 0], false, hp))) { *out = Sys::fail(e); return true; }
       if (sandbox::host_path_denied(hp, true)) { *out = Sys::fail(d::EPERM_); return true; }
       VolumePlaces places(hp);
       if (d::is_read_only_host_path(hp)) { *out = Sys::fail(d::EROFS_); return true; }
-      *out = host(mkfifo(hp, static_cast<mode_t>(a[n == B_mkfifo_extended ? 3 : 1])));
+      *out = host(mkfifo(hp, static_cast<mode_t>(a[isat ? 2 : n == B_mkfifo_extended ? 3 : 1])));
       return true;
     }
     case B_pathconf: case B_fpathconf: {
