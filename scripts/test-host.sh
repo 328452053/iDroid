@@ -111,6 +111,7 @@ HOST_TESTS="
   iosurfacetest
   surfaceexittest
   avcseektest
+  avctest
   carplaytouchtest
   videosurfacetest
   plainformtest
@@ -297,6 +298,7 @@ if [ -x "$CXX" ]; then
   link_test iosurfacetest  tests/host/iosurfacetest.cpp "$OBJ/iosurface.o"
   link_test surfaceexittest -Wl,--wrap=waitid -Wl,--wrap=waitpid -Wl,--wrap=wait4 tests/host/surfaceexittest.cpp "$OBJ/iosurface.o" "$OBJ/fileport.o" "$OBJ/kevent.o" "$OBJ/commpage.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o" "$OBJ/log.o" "$OBJ/sysv_sem.o"
   link_test avcseektest     tests/host/avcseektest.cpp
+  link_test avctest         tests/host/avctest.cpp
   link_test carplaytouchtest tests/host/carplaytouchtest.cpp
   link_test videosurfacetest tests/host/videosurfacetest.cpp kernel/bsd.cpp "$OBJ/log.o"
   link_test plainformtest  tests/host/plainformtest.cpp
@@ -543,6 +545,10 @@ if [ "$TARGET" = local ] && [ ! -x build/host/avcseektest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
     -ffunction-sections -fdata-sections -Wl,--gc-sections \
     tests/host/avcseektest.cpp -o build/host/avcseektest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/avctest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    tests/host/avctest.cpp -o build/host/avctest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/carplaytouchtest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
