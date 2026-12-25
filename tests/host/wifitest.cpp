@@ -1357,8 +1357,10 @@ void test_kev_filter_and_concurrency() {
     KevMsg msg{};
     check(!recv_kev(fd_bad_vendor, &msg, 30), "non-matching vendor gets no initial LINK_CHANGED");
     check(!recv_kev(fd_bad_sub, &msg, 30), "non-matching subclass gets no initial LINK_CHANGED");
-    check(recv_kev(fd_wild, &msg, 200) && msg.event_code == 4,
-          "wildcard vendor/subclass 802.11 filter gets initial LINK_CHANGED");
+    // The watcher may still be delivering the report's own events, which this filter takes too.
+    bool got = false;
+    while ((got = recv_kev(fd_wild, &msg, 200)) && msg.event_code != 4) {}
+    check(got, "wildcard vendor/subclass 802.11 filter gets initial LINK_CHANGED");
     for (int fd : {fd_bad_vendor, fd_bad_sub, fd_wild}) {
       wifi::on_fd_closed(fd);
       close(fd);
