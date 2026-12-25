@@ -436,4 +436,7 @@
     <string name="settings_priv_status_shizuku_root">Aktif (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Aktif (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Ketuk untuk menghubungkan atau mengubah mode</string>
+    <string name="settings_mac_orientation">Orientasi layar</string>
+    <string name="settings_mac_orientation_landscape">Lanskap</string>
+    <string name="settings_mac_orientation_portrait">Potret</string>
 </resources>
