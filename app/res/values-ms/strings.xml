@@ -430,4 +430,10 @@
     <string name="settings_priv_status_shizuku_root">Aktif (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Aktif (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Ketik untuk menyambung atau menukar mod</string>
+    <string name="media_next">Seterusnya</string>
+    <string name="media_pause">Jeda</string>
+    <string name="media_play">Main</string>
+    <string name="media_previous">Sebelumnya</string>
+    <string name="settings_background_audio">Main di latar belakang</string>
+    <string name="settings_background_audio_detail">iOS terus bermain selepas anda meninggalkan iDroid atau mengunci skrin, dengan kawalan pada pemberitahuan dan set kepala anda.</string>
 </resources>

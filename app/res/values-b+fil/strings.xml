@@ -424,4 +424,10 @@
     <string name="settings_priv_status_shizuku_root">Aktibo (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Aktibo (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · I-tap upang kumonekta o baguhin ang mode</string>
+    <string name="media_next">Susunod</string>
+    <string name="media_pause">I-pause</string>
+    <string name="media_play">I-play</string>
+    <string name="media_previous">Nakaraan</string>
+    <string name="settings_background_audio">I-play sa background</string>
+    <string name="settings_background_audio_detail">Patuloy na nagpe-play ang iOS kapag umalis ka sa iDroid o ni-lock ang screen, na may mga kontrol sa notification at sa iyong headset.</string>
 </resources>

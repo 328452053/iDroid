@@ -428,4 +428,10 @@
     <string name="settings_priv_status_shizuku_root">Aktywny (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Aktywny (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Stuknij, aby połączyć lub zmienić tryb</string>
+    <string name="media_next">Następny</string>
+    <string name="media_pause">Pauza</string>
+    <string name="media_play">Odtwórz</string>
+    <string name="media_previous">Poprzedni</string>
+    <string name="settings_background_audio">Odtwarzaj w tle</string>
+    <string name="settings_background_audio_detail">iOS kontynuuje odtwarzanie po opuszczeniu iDroida lub zablokowaniu ekranu, ze sterowaniem w powiadomieniu i na zestawie słuchawkowym.</string>
 </resources>

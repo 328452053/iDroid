@@ -430,4 +430,10 @@
     <string name="settings_priv_status_shizuku_root">Активно (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Активно (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Натисніть, щоб підключити або змінити режим</string>
+    <string name="media_next">Далі</string>
+    <string name="media_pause">Пауза</string>
+    <string name="media_play">Відтворити</string>
+    <string name="media_previous">Назад</string>
+    <string name="settings_background_audio">Відтворення у фоні</string>
+    <string name="settings_background_audio_detail">iOS продовжує відтворення після виходу з iDroid або блокування екрана з керуванням у сповіщенні та на гарнітурі.</string>
 </resources>

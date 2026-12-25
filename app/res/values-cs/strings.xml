@@ -430,4 +430,10 @@
     <string name="settings_priv_status_shizuku_root">Aktivní (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Aktivní (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Klepnutím připojíte nebo změníte režim</string>
+    <string name="media_next">Další</string>
+    <string name="media_pause">Pozastavit</string>
+    <string name="media_play">Přehrát</string>
+    <string name="media_previous">Předchozí</string>
+    <string name="settings_background_audio">Přehrávat na pozadí</string>
+    <string name="settings_background_audio_detail">iOS pokračuje v přehrávání po opuštění iDroidu nebo zamčení obrazovky s ovládáním v oznámení a na sluchátkách.</string>
 </resources>

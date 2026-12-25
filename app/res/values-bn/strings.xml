@@ -423,4 +423,10 @@
     <string name="settings_priv_status_shizuku_root">সক্রিয় (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">সক্রিয় (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · সংযোগ করতে বা মোড পরিবর্তন করতে ট্যাপ করুন</string>
+    <string name="media_next">পরবর্তী</string>
+    <string name="media_pause">বিরতি</string>
+    <string name="media_play">চালান</string>
+    <string name="media_previous">পূর্ববর্তী</string>
+    <string name="settings_background_audio">ব্যাকগ্রাউন্ডে চালান</string>
+    <string name="settings_background_audio_detail">আপনি iDroid ছেড়ে গেলেও বা স্ক্রিন লক করলেও iOS চলতে থাকে, এবং নোটিফিকেশন ও হেডসেটে নিয়ন্ত্রণ থাকে।</string>
 </resources>
