@@ -311,6 +311,10 @@
     <string name="settings_mac_keyboard_button_detail">在右下角显示 ⌨ 按钮。开启顶部快捷栏下拉条时仍可从顶部栏打开键盘；若两者都关闭，需回设置重新开启其一。</string>
     <string name="settings_mac_top_handle">顶部快捷栏下拉条</string>
     <string name="settings_mac_top_handle_detail">在菜单栏顶部居中显示下拉快捷键条。若同时关闭此项与悬浮键盘按钮，需回设置重新开启其一才能打开屏幕键盘。</string>
+    <string name="settings_mac_capture_keys">所有按键交给 macOS</string>
+    <string name="settings_mac_capture_keys_on">iDroid 在前台时，物理键盘只交给 macOS：Win/Command、Ctrl、Alt 及其快捷键（Command-Tab、Control-空格等）都进入 Mac，不再被 Android 拦截。</string>
+    <string name="settings_mac_capture_keys_needs_bridge">需要开启下方的特权桥接（Shizuku 或 Root）。开启前，Win/Command、Alt-Tab、Ctrl-空格等系统快捷键仍由 Android 拦截。</string>
+    <string name="settings_mac_capture_keys_off">已关闭：键盘先交给 Android，系统快捷键由 Android 处理。开启后通过下方的特权桥接，把 Win/Command、Alt-Tab、Ctrl-空格等交给 macOS。</string>
     <string name="mac_bar_handle_desc">展开 Mac 控制栏</string>
     <string name="settings_refresh">刷新率</string>
     <string name="settings_refresh_auto">自动</string>
@@ -422,7 +426,7 @@
     <string name="safemode_body_loaded">启用插件后 SpringBoard 反复崩溃，已临时禁用插件。\n\n已加载插件：%1$s\n\n请打开 Sileo 卸载不兼容的插件，然后注销桌面。</string>
     <string name="safemode_body_unknown">启用插件后 SpringBoard 反复崩溃，已临时禁用插件。\n\n请打开 Sileo 卸载最近安装的插件，然后注销桌面。</string>
     <string name="settings_privilege">特权桥接底座（Shizuku / Root）</string>
-    <string name="settings_privilege_help">可选的增强后端，通过 Shizuku 或 Direct Root 提供免限频 Wi-Fi 扫描与特权 Wi-Fi 状态读取；关闭或未授权时始终回落到标准 Android SDK。</string>
+    <string name="settings_privilege_help">可选的增强后端，通过 Shizuku 或 Direct Root 提供免限频 Wi-Fi 扫描与特权 Wi-Fi 状态读取；关闭或未授权时始终回落到标准 Android SDK。在 Mac 上，它还让 iDroid 在前台时把整个物理键盘交给 macOS。</string>
     <string name="settings_priv_mode_off">关闭（标准 Android SDK）</string>
     <string name="settings_priv_mode_auto">自动（优先已授权 Shizuku 或直连 Root）</string>
     <string name="settings_priv_mode_shizuku">仅 Shizuku</string>

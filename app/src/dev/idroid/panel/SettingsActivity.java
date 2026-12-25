@@ -127,15 +127,19 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    private final HostPrivilege.Listener privilegeListener = tier ->
-            runOnUiThread(() -> {
-                if (!isFinishing() && !isDestroyed() && page == Page.MAIN) render();
-            });
+    private KeyboardCapture.Status shownCapture;  // what the keyboard's rows say, once shown
+    private final Runnable privilegeChanged = () -> runOnUiThread(() -> {
+        if (!isFinishing() && !isDestroyed() && (page == Page.MAIN || page == Page.CONTROLS)) render();
+    });
+    private final HostPrivilege.Listener privilegeListener = tier -> privilegeChanged.run();
 
     @Override protected void onStart() {
         super.onStart();
         diagnostics.resume();
         HostPrivilege.addListener(privilegeListener);
+        KeyboardCapture.addStatusListener(privilegeChanged);
+        // Answered while this was stopped (su's prompt over the Mac): nobody told it.
+        if (shownCapture != null && shownCapture != KeyboardCapture.status(this)) privilegeChanged.run();
         if (Device.current(this) == Device.MAC) {
             if (displayManager == null) displayManager = getSystemService(DisplayManager.class);
             if (displayManager != null) {
@@ -220,6 +224,7 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onStop() {
         HostPrivilege.removeListener(privilegeListener);
+        KeyboardCapture.removeStatusListener(privilegeChanged);
         diagnostics.pause();
         if (displayManager != null) displayManager.unregisterDisplayListener(desktopDisplayListener);
         if (panelPrefs != null) panelPrefs.unregisterOnSharedPreferenceChangeListener(panelPrefListener);
@@ -862,6 +867,8 @@ public final class SettingsActivity extends Activity {
             summaryRes = R.string.settings_mac_keyboard_button_detail;
         else if (titleRes == R.string.settings_mac_top_handle)
             summaryRes = R.string.settings_mac_top_handle_detail;
+        else if (titleRes == R.string.settings_mac_capture_keys)
+            summaryRes = R.string.settings_mac_capture_keys_on;
         else if (titleRes == R.string.folder_title) summaryRes = R.string.folder_detail;
         else if (titleRes == R.string.share_install)
             summaryRes = Device.current(this) == Device.PAD
@@ -1220,6 +1227,12 @@ public final class SettingsActivity extends Activity {
                         R.drawable.ic_ui_home_controls, purple);
                 indexSetting(R.string.settings_mac_top_handle,
                         "top handle dock keyboard 顶部 下拉条 快捷栏 键盘", Page.CONTROLS,
+                        R.drawable.ic_ui_home_controls, purple);
+                indexSetting(R.string.settings_mac_capture_keys,
+                        "keyboard shortcut command win meta capture system keys 快捷键 系统键 键盘 捕获", Page.CONTROLS,
+                        R.drawable.ic_ui_home_controls, purple);
+                indexSetting(R.string.settings_privilege,
+                        "privilege shizuku root adb 权限 提权", Page.CONTROLS,
                         R.drawable.ic_ui_home_controls, purple);
             }
         }
@@ -1841,6 +1854,19 @@ public final class SettingsActivity extends Activity {
             ui.switchRow(input, getString(R.string.settings_mac_top_handle),
                     getString(R.string.settings_mac_top_handle_detail), topHandle,
                     (button, checked) -> prefs.edit().putBoolean(MacControls.PREF_TOP_HANDLE, checked).apply());
+            boolean capture = KeyboardCapture.enabled(this);
+            shownCapture = KeyboardCapture.status(this);
+            ui.switchRow(input, getString(R.string.settings_mac_capture_keys),
+                    getString(!capture ? R.string.settings_mac_capture_keys_off
+                            : KeyboardCapture.ready(this) ? R.string.settings_mac_capture_keys_on
+                            : R.string.settings_mac_capture_keys_needs_bridge), capture,
+                    (button, checked) -> {
+                        KeyboardCapture.setEnabled(this, checked);
+                        button.post(this::render);
+                    });
+            // On a Mac the bridge is the keyboard's: its home is here, beside what it enables.
+            ui.row(input, getString(R.string.settings_privilege), keyboardPrivilegeStatusText(),
+                    R.string.settings_privilege_help, v -> choosePrivilegeMode());
             ui.footer(input, getString(R.string.settings_mac_mouse_detail) + "\n" +
                     getString(R.string.settings_mac_touch_external));
         }
@@ -1994,6 +2020,20 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    // On a Mac the bridge serves the keyboard alone: its state is the keyboard's backend.
+    private String keyboardPrivilegeStatusText() {
+        switch (KeyboardCapture.status(this)) {
+            case OFF: return getString(R.string.settings_priv_status_off);
+            case ROOT: return getString(R.string.settings_priv_status_root);
+            case SHIZUKU:
+                return getString(HostPrivilege.shizukuUid() == 0 ? R.string.settings_priv_status_shizuku_root
+                        : R.string.settings_priv_status_shizuku_adb);
+            default:
+                return getString(R.string.settings_priv_status_waiting,
+                        privilegeModeLabel(HostPrivilege.getMode(this)));
+        }
+    }
+
     private String privilegeStatusText() {
         HostPrivilege.Mode mode = HostPrivilege.getMode(this);
         if (mode == HostPrivilege.Mode.OFF) return getString(R.string.settings_priv_status_off);
@@ -2024,6 +2064,7 @@ public final class SettingsActivity extends Activity {
             if (modes[i] == cur) selected = i;
         }
         ui.choose(getString(R.string.settings_privilege), labels, selected, which -> {
+            KeyboardCapture.bridgeChosen(this);
             HostPrivilege.setMode(this, modes[which], true);
             render();
         });
