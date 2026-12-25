@@ -625,12 +625,16 @@ time, and the earliest swap it may be of is reported with none, in its frame's t
 The attachment feedback loop requires `VK_EXT_attachment_feedback_loop_layout`,
 `VK_EXT_attachment_feedback_loop_dynamic_state` and `VK_KHR_dynamic_rendering_local_read`
 with their respective features. A draw enables the loop for colour only when it
-reads through it. Tile-image reads also require `VK_EXT_shader_tile_image` with
-colour reads and accelerated coherent access.
+reads through it. Coherent tile-image reads require `VK_EXT_shader_tile_image` with
+`shaderTileImageColorReadAccess` and `shaderTileImageCoherentReadAccelerated`; they
+use dynamic rendering with or without the attachment feedback loop, falling back to
+the feedback loop (where present) or shadow copies for arbitrary-UV and out-of-range
+reads.
 
-Without the loop (as on the Adreno 840 and Mali-G715), `metal2vulkan` uses a Vulkan
-render pass object. When the colour attachments support input usage, Metal's framebuffer
-fetch (`[[color(n)]]`) reads the current pixel with `subpassLoad` in `GENERAL` layout.
+Without either the feedback loop or coherent tile-image reads (as on the Adreno 840
+and Mali-G715), `metal2vulkan` uses a Vulkan render pass object. When the colour
+attachments support input usage, Metal's framebuffer fetch (`[[color(n)]]`) reads the
+current pixel with `subpassLoad` in `GENERAL` layout.
 
 Four changes to `metal2vulkan` brought the App Library comparison against
 the copy-form reference from about 73,662 differing pixels to zero.
