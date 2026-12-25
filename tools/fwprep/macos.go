@@ -1510,11 +1510,20 @@ func pruneMacLaunchDir(root, relDir string, core map[string]bool, reabsorbDisabl
 			if reabsorbDisabled {
 				// Re-absorb any plists moved to LaunchAgents.disabled by an earlier build.
 				dis := dir + ".disabled"
-				if disEntries, derr := os.ReadDir(dis); derr == nil {
-					for _, e := range disEntries {
-						_ = os.Rename(filepath.Join(dis, e.Name()), filepath.Join(dir, e.Name()))
+				entries, err := os.ReadDir(dis)
+				if err != nil && !os.IsNotExist(err) {
+					return err
+				}
+				if err == nil {
+					// Leave unmoved jobs for a retry before taking the .orig snapshot.
+					for _, e := range entries {
+						if err := os.Rename(filepath.Join(dis, e.Name()), filepath.Join(dir, e.Name())); err != nil {
+							return err
+						}
 					}
-					_ = os.RemoveAll(dis)
+					if err := os.Remove(dis); err != nil {
+						return err
+					}
 				}
 			}
 			if err := os.Rename(dir, orig); err != nil {
