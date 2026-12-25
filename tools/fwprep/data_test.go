@@ -1530,3 +1530,54 @@ func TestWatchRestore(t *testing.T) {
 		t.Fatal("overwrote sync state")
 	}
 }
+
+func TestLegacyAppRequiresMatchingInstalledBundle(t *testing.T) {
+	root := t.TempDir()
+	const id = "org.example.notes"
+	src := filepath.Join(root, "Applications/Notes.app")
+	writeTestApp(t, src, id, "1")
+	dir := filepath.Join(root, "private/var/containers/Bundle/Application/UUID")
+	app := filepath.Join(dir, "Updated.app")
+	cache := filepath.Join(root, "private/var/containers/Data/System/F/Library/Caches")
+	for _, path := range []string{app, cache, filepath.Join(root, "System/Library/AppPlaceholders/Notes.app")} {
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writePlist(filepath.Join(dir, mcmMetadataFile), map[string]any{"MCMMetadataIdentifier": id}); err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(cache, "com.apple.LaunchServices-1.csstore")
+	if err := os.WriteFile(index, []byte("current"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A partial installation or a different app under stale metadata is insufficient.
+	for _, installed := range []string{"", "org.example.other"} {
+		if installed != "" {
+			writeTestApp(t, app, installed, "2")
+		}
+		if err := stageSystemApps(root); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := appBundleID(src); err != nil || got != id {
+			t.Fatalf("lost legacy app: %q, %v", got, err)
+		}
+		if _, err := os.Stat(index); err != nil {
+			t.Fatalf("cleared index without a migration: %v", err)
+		}
+	}
+	// A matching app need not have the same name or sort first.
+	app = filepath.Join(dir, "Working.app")
+	writeTestApp(t, app, id, "2")
+	if err := stageSystemApps(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{src, index} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s still present after migration: %v", path, err)
+		}
+	}
+	if got, err := appBundleID(app); err != nil || got != id {
+		t.Errorf("installed app after retry: %q, %v", got, err)
+	}
+}

@@ -283,25 +283,34 @@ func existingBundleContainers(bundlesDir string) map[string]string {
 	return existing
 }
 
-func hasAppBundle(dir string) bool {
+func hasMatchingAppBundle(dir, bundleID string) (bool, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return false
+		return false, err
 	}
+	// Only a matching installed bundle makes the legacy copy redundant.
+	// Keep both paths intact if all we found was an incomplete or unrelated app.
+	var invalid error
 	for _, e := range entries {
-		if strings.HasSuffix(e.Name(), ".app") && e.IsDir() {
-			return true
+		if !e.IsDir() || !strings.HasSuffix(e.Name(), ".app") {
+			continue
+		}
+		app := filepath.Join(dir, e.Name())
+		id, err := appBundleID(app)
+		if err != nil {
+			invalid = fmt.Errorf("read installed bundle %s: %w", app, err)
+		} else if id != bundleID {
+			invalid = fmt.Errorf("installed bundle %s has identifier %q, want %q", app, id, bundleID)
+		} else {
+			return true, nil
 		}
 	}
-	return false
+	return false, invalid
 }
 
-func stageIntoBundleContainer(src, bundlesDir, bundleID string, existing map[string]string, replace bool) error {
+func stageIntoBundleContainer(src, bundlesDir, bundleID string, existing map[string]string) error {
 	name := filepath.Base(src)
 	if dir, ok := existing[bundleID]; ok {
-		if !replace && hasAppBundle(dir) {
-			return os.RemoveAll(src)
-		}
 		if err := moveReplace(src, filepath.Join(dir, name)); err != nil {
 			return err
 		}
@@ -421,6 +430,18 @@ func stageSystemApps(root string) error {
 		if err != nil {
 			return fmt.Errorf("read %s Info.plist: %w", filepath.Base(src), err)
 		}
+		if existing == nil {
+			existing = existingBundleContainers(bundles)
+		}
+		var installed bool
+		if dir, ok := existing[bundleID]; !replace && ok {
+			installed, err = hasMatchingAppBundle(dir, bundleID)
+			if err != nil {
+				// Retry this app later without invalidating the index on every boot.
+				fmt.Fprintf(os.Stderr, "fwprep: keeping %s: %v\n", src, err)
+				return nil
+			}
+		}
 		// Invalidate once before the first legacy path disappears. If blocked,
 		// still check each remaining Info.plist but move no legacy bundles.
 		if !replace && !indexChecked {
@@ -432,10 +453,10 @@ func stageSystemApps(root string) error {
 		if indexErr != nil {
 			return nil
 		}
-		if existing == nil {
-			existing = existingBundleContainers(bundles)
+		if installed {
+			return os.RemoveAll(src)
 		}
-		return stageIntoBundleContainer(src, bundles, bundleID, existing, replace)
+		return stageIntoBundleContainer(src, bundles, bundleID, existing)
 	}
 
 	if entries, err := os.ReadDir(staged); err == nil {
