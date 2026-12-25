@@ -84,3 +84,4 @@ Runtime-avoid-optimal-color-compression-on-one-Mali-.patch
 Allow-unordered-in-place-shader-blends-on-BGRA10_XR.patch
 Disable-bufferDeviceAddressCaptureReplay-on-Qualcomm.patch
 Runtime-record-a-render-pass-object-s-begins-and-end.patch
+Skip-the-final-command-buffer-end-on-a-lost-device.patch
