@@ -131,6 +131,7 @@ final class CarPlay {
         old.releaseMulticastLock();
         old.closeServer();
         old.unregisterFailureListener();
+        LocationLink.onCarPlayRouteChanged();
         old.main.post(() -> old.release(old.request));
     }
 
@@ -419,6 +420,7 @@ final class CarPlay {
             link = null;
         }
         cleanupRequest(expected);
+        LocationLink.onCarPlayRouteChanged();
         if (current == this) WifiLink.refresh();
     }
 
@@ -580,6 +582,7 @@ final class CarPlay {
                 releaseMulticastLock();
                 waitForAddress();
             }
+            LocationLink.onCarPlayRouteChanged();
             WifiLink.refresh();
         }
 

@@ -22,6 +22,10 @@ STUBS.update({
         static void refresh() { announced = CarPlay.requestSession(); }
         static java.io.File socketPath(android.content.Context c) { return new java.io.File("unused"); }
     """,
+    "dev.idroid.panel.LocationLink": """
+        static int routeChanges;
+        static void onCarPlayRouteChanged() { ++routeChanges; }
+    """,
     "android.os.Looper": "public static Looper getMainLooper() { return new Looper(); }",
     "android.os.Handler": """
         public static final java.util.List<Runnable> delayed = new java.util.ArrayList<>();
@@ -257,6 +261,8 @@ public class RequestReplay {
         check(CarPlay.route() != null && CarPlay.route().network == wifi && CarPlay.route().session == next);
         android.net.wifi.WifiManager wm = app.getSystemService(android.net.wifi.WifiManager.class);
         check(wm.lastMulticastLock != null && wm.lastMulticastLock.isHeld());
+        int changesBeforeStop = LocationLink.routeChanges;
+        check(changesBeforeStop > 0);
         CarPlay.leave(pending);
         CarPlay.approve(pending);
         old.onLost(wifi);
@@ -264,7 +270,8 @@ public class RequestReplay {
         check(cm.requests == 2 && cm.callback == current && CarPlay.route() != null);
         check(third.joining() && !second.joining());
         CarPlay.stop();
-        check(CarPlay.requestSession() == 0 && cm.registered.isEmpty() && !third.joining());
+        check(CarPlay.requestSession() == 0 && cm.registered.isEmpty() && !third.joining()
+                && LocationLink.routeChanges > changesBeforeStop);
         check(!wm.lastMulticastLock.isHeld());
         CarPlay.configure(app, true);
         firstBoot.handoff("test", "test-only", "192.0.2.1", 7000);
