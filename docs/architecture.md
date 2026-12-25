@@ -481,10 +481,13 @@ data. Android 12–14 lacks a public address-type API, so these releases use
 the public-address encoding.
 
 An `I` requests Classic discovery. Reports carry the address, Class of Device,
-signed RSSI and UTF-8 name. During a radio search only named devices seen in this search are
-reported, once each. On API 36.1 and later the panel checks the discovery
-transport. Older releases only report the device type, so dual-mode devices
-can be ambiguous. The controller constructs the HCI events locally, including
+signed RSSI and UTF-8 name. The panel reports each named device seen in this
+search once. While waiting for a late name, it keeps a known class and
+rechecks an empty class on updates. If Android omits the optional
+`EXTRA_RSSI`, the panel uses zero as a placeholder unless
+it has a measurement from the same search. On API 36.1 and later it checks
+the discovery transport. Older releases only report the device type, so dual-mode
+devices can be ambiguous. The controller constructs the HCI events locally, including
 the name in Extended Inquiry Result. Inquiry Cancel, Reset, the response
 limit and the guest's deadline all close the inquiry socket.
 
@@ -497,7 +500,10 @@ a local RSSI placeholder of zero. It waits one inquiry interval so Settings
 can subscribe on its first visit. Closing the socket cancels the wait.
 To test radio discovery, put an accessory in discoverable mode before
 opening **Settings → Bluetooth** with Android idle. Look for its name under
-Devices. Leave and reopen the page for another scan.
+Devices. Leave and reopen the page for another scan. After each radio search,
+the `iDroidBluetooth` log counts discovery broadcasts, Classic or dual-mode
+results, those missing RSSI and records sent to the guest. It omits names
+and addresses.
 
 On 24B156, opening **Settings → Bluetooth** enables page scan and starts
 Inquiry in either order. When both are active the controller sends a
