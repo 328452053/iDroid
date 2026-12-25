@@ -689,6 +689,16 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if (tv) {
+            int code = e.getKeyCode();
+            // Apple TV outputs fixed-level HDMI; let Android handle volume/mute keys from both
+            // the device rocker and external keyboards before forwarding keyboard events to tvOS.
+            if (code == KeyEvent.KEYCODE_VOLUME_UP
+                    || code == KeyEvent.KEYCODE_VOLUME_DOWN
+                    || code == KeyEvent.KEYCODE_VOLUME_MUTE) {
+                return super.dispatchKeyEvent(e);
+            }
+        }
         if (tv && panel != null && panel.showsIos()) {
             int key = TvRemote.key(e.getKeyCode());
             if (key != 0) {
