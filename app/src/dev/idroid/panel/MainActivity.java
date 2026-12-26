@@ -208,6 +208,16 @@ public class MainActivity extends Activity {
     private final java.lang.ref.WeakReference<MainActivity> self = new java.lang.ref.WeakReference<>(this);
     private static java.lang.ref.WeakReference<MainActivity> visible;
 
+    /** The panel that is on screen or was last; null without one. */
+    static MainActivity shown() {
+        return visible == null ? null : visible.get();
+    }
+
+    /** Whether it is the screen in use now, from where Android lets it open another. */
+    boolean onScreen() {
+        return resumed;
+    }
+
     static void pressPipCrown() {
         MainActivity a = visible == null ? null : visible.get();
         if (!(a instanceof WatchActivity) || !a.isInPictureInPictureMode() || a.link == null) return;

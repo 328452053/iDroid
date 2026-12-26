@@ -276,6 +276,13 @@ jobs:
                      UpdateSiteTest UpdateFeedTest UpdateVersionTest NetworkSummaryTest ThermalSnapshotTest MacKeyMapCharTest PhantomGuideTest LockScreenTest CellularMappingTest BluetoothSbcTest BluetoothRfcommTest PinTest; do
             java -cp build/host/java-classes "dev.idroid.panel.$cls"
           done
+          # Against small stand-ins for Android's classes, which are kept out of the other tests.
+          mkdir -p build/host/airdrop-classes
+          javac --release 8 -encoding UTF-8 -Xlint:-options -nowarn -d build/host/airdrop-classes \
+            $(find tests/host/airdrop-stubs -name '*.java') \
+            app/src/dev/idroid/panel/AirDropProvider.java app/src/dev/idroid/panel/GuestAirDrop.java \
+            tests/host/AirDropProviderTest.java
+          java -cp build/host/airdrop-classes dev.idroid.panel.AirDropProviderTest
           ANDROID_JAR="$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)"
           mkdir -p build/host/hidden-classes
           javac --release 8 -encoding UTF-8 -Xlint:-options -cp "$ANDROID_JAR" -d build/host/hidden-classes \
