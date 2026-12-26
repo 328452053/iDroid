@@ -729,13 +729,7 @@ public class MainActivity extends Activity {
                 return super.dispatchKeyEvent(e);
             }
         }
-        if (tv && panel != null && panel.showsIos()) {
-            int key = TvRemote.key(e.getKeyCode());
-            if (key != 0) {
-                if (e.getAction() == KeyEvent.ACTION_DOWN) panel.tvPress(key);
-                return true;
-            }
-        }
+        if (tv && panel != null && panel.tvPhysicalKey(e)) return true;
         if (mac && e.getKeyCode() == KeyEvent.KEYCODE_BACK
                 && (e.isFromSource(InputDevice.SOURCE_MOUSE) || e.isFromSource(InputDevice.SOURCE_TOUCHPAD))) {
             return true;
@@ -815,6 +809,7 @@ public class MainActivity extends Activity {
                 @Override public void onInputDeviceAdded(int id) { inputDevicesChanged(); }
                 @Override public void onInputDeviceRemoved(int id) {
                     if (macControls != null) macControls.inputDeviceRemoved(id);
+                    if (tv && panel != null) panel.tvInputDeviceRemoved(id);
                     inputDevicesChanged();
                 }
                 @Override public void onInputDeviceChanged(int id) { inputDevicesChanged(); }
@@ -837,6 +832,7 @@ public class MainActivity extends Activity {
     private void inputFocus(boolean focused) {
         syncKeyCapture();
         if (watch || mac || link == null) return;
+        if (tv && panel != null) panel.tvInputFocus(focused);
         link.keyboard.focus(focused);
         panel.mouseFocus(focused);
         gamepad.focus(focused);
