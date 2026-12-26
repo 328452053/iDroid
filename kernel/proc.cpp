@@ -3389,8 +3389,15 @@ bool consume_container(const char* path) {
 
 bool has_container() { return g && self().has_container.load(std::memory_order_acquire); }
 
+bool is_bootstrap_tool(const char* path) {
+  return strncmp(path, "/private/var/jb/", 16) == 0 && strncmp(path + 16, "Applications/", 13) != 0;
+}
+
 bool container_expected() {
   if (!has_container()) return false;
+  // Sileo or a terminal spawns the bootstrap's tools itself (jb_spawn), and they inherit its
+  // container. They have none of their own: told to expect one, _container_init aborts them.
+  if (is_bootstrap_tool(self().path)) return false;
   shm::Hold ch(self().container_lock);
   return self().container[0] && !self().container_from_env;
 }
