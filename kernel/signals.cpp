@@ -1326,6 +1326,19 @@ void thread_mark_started(ThreadHost* th) {
   __atomic_store_n(&th->startup_lock, 0, __ATOMIC_RELEASE);
 }
 
+void thread_startup_enter(ThreadHost* th) {
+  if (!th) return;
+  call_enter(th, &th->fast_uc);
+}
+
+void thread_startup_leave(ThreadHost* th) {
+  if (!th) return;
+  int32_t was = __atomic_exchange_n(&th->call_state, 0, __ATOMIC_SEQ_CST);
+  if (__builtin_expect(was == 2 || load(&th->suspend_count) > 0 || load(&th->terminating) || task_held(), 0))
+    park(th, &th->fast_uc);
+  __atomic_store_n(&th->in_call, nullptr, __ATOMIC_RELEASE);
+}
+
 void log_guest_frames(uint64_t fp) {
   // Frame-pointer walk through guest frames.
   for (int i = 0; i < 32 && (fp & 7) == 0 && vm::range_in_guest(fp, 16); ++i) {
