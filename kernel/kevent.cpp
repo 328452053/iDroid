@@ -839,7 +839,7 @@ uint32_t inotify_mask_for_vnode(uint32_t fflags) {
   uint32_t mask = 0;
   if (fflags & (NOTE_DELETE | NOTE_REVOKE)) mask |= IN_DELETE_SELF;
   if (fflags & (NOTE_WRITE | NOTE_EXTEND)) {
-    mask |= IN_MODIFY | IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO;
+    mask |= IN_MODIFY | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO;
   }
   // The watched descriptor keeps the file open, so its removal comes as IN_ATTRIB too:
   // IN_DELETE_SELF waits for the last close.
@@ -852,7 +852,7 @@ uint32_t inotify_mask_for_vnode(uint32_t fflags) {
 uint32_t vnode_notes_from_inotify(uint32_t mask) {
   uint32_t notes = 0;
   if (mask & (IN_DELETE_SELF | IN_UNMOUNT)) notes |= NOTE_DELETE | NOTE_LINK | NOTE_REVOKE;
-  if (mask & (IN_MODIFY | IN_CLOSE_WRITE | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO))
+  if (mask & (IN_MODIFY | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO))
     notes |= NOTE_WRITE | NOTE_EXTEND;
   if (mask & IN_ATTRIB) notes |= NOTE_ATTRIB;  // and vnode_link_notes
   if (mask & IN_MOVE_SELF) notes |= NOTE_RENAME;
@@ -888,24 +888,12 @@ void arm_vnode_watch(int i, int fd, bool counted = false) {
     }
     return;
   }
-  char proc_fd[64];
-  snprintf(proc_fd, sizeof proc_fd, "/proc/self/fd/%d", fd);
-  char path_buf[PATH_MAX];
-  ssize_t plen = readlink(proc_fd, path_buf, sizeof path_buf - 1);
-  if (plen <= 0 || !ensure_vnode_fd()) return;
-  path_buf[plen] = '\0';
-  static constexpr const char kDeleted[] = " (deleted)";
-  if (plen >= static_cast<ssize_t>(sizeof kDeleted - 1) &&
-      strcmp(path_buf + plen - (sizeof kDeleted - 1), kDeleted) == 0) {
-    uint32_t matched = (NOTE_DELETE | NOTE_LINK) & k.kev.fflags;
-    if (matched) {
-      k.vnode_pending |= matched;
-      activate(i);
-    }
-    return;
-  }
-  int wd = inotify_add_watch(g_vnode_fd, path_buf,
-                             inotify_mask_for_vnode(k.kev.fflags) | IN_MASK_ADD);
+  if (!ensure_vnode_fd()) return;
+  // By the descriptor, not by the file's name: that one may be another file's by now, and of a
+  // symbolic link (O_SYMLINK) it would lead on to the link's target.
+  char path[64];
+  snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+  int wd = inotify_add_watch(g_vnode_fd, path, inotify_mask_for_vnode(k.kev.fflags) | IN_MASK_ADD);
   if (wd >= 0) k.vnode_wd = wd;
 }
 
@@ -934,6 +922,9 @@ void drain_vnode_events() {
     while (off + static_cast<ssize_t>(sizeof(inotify_event)) <= n) {
       const auto* ev = reinterpret_cast<const inotify_event*>(buf + off);
       off += static_cast<ssize_t>(sizeof(inotify_event)) + static_cast<ssize_t>(ev->len);
+      // A name: an entry of the watched folder. The folder itself changes only when one comes, goes
+      // or is renamed, not when a file in it is written or has its mode changed.
+      if (ev->len && !(ev->mask & (IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO))) continue;
       uint32_t notes = vnode_notes_from_inotify(ev->mask);
       for (int j = 0; j < g_knote_end; ++j) {
         Knote& k = g_knotes[j];
