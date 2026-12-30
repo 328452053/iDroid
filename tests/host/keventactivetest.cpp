@@ -1374,6 +1374,31 @@ void test_machport_readd_resamples_enabled() {
   close(kq_fd);
 }
 
+// An exec keeps the port names, so the old image's hooks have to be taken off its ports.
+void test_exec_clears_machport_hooks() {
+  ipc::mock_reset();
+  auto hooked = [](uint32_t port) {
+    std::lock_guard<std::mutex> g(ipc::g_ipc_mu);
+    return ipc::g_ports[port].hook != nullptr;
+  };
+  for (int image = 0; image < 3; ++image) {
+    auto kr = kqueue_create();
+    check(!kr.err && kr.v0 > 0, "exec-hooks: kqueue_create");
+    int kq_fd = static_cast<int>(kr.v0);
+    Event64 add[2] = {{87, EVFILT_MACHPORT, EV_ADD | EV_CLEAR, 0, 0, 0x87, {}},
+                      {88, EVFILT_MACHPORT, EV_ADD | EV_DISABLE, 0, 0, 0x88, {}}};
+    Event64 ev{};
+    check(kevent64_call(kq_fd, add, 2, &ev, 1, 0) == 0, "exec-hooks: watch two empty ports");
+    check(hooked(87) && hooked(88), "exec-hooks: both ports hooked");
+    ipc::mock_enqueue(87);
+    check(kevent64_call(kq_fd, nullptr, 0, &ev, 1, 0) == 1 && ev.ident == 87 && ev.udata == 0x87,
+          "exec-hooks: this image's watch hears of a message");
+    ipc::mock_set_msgs(87, 0);
+    reset_after_exec();
+    check(!hooked(87) && !hooked(88), "exec-hooks: exec clears enabled and disabled hooks");
+  }
+}
+
 }  // namespace
 }  // namespace kevent
 }  // namespace idroid
@@ -1392,6 +1417,7 @@ int main() {
   idroid::kevent::test_timer_overflow_saturation();
   idroid::kevent::test_lazy_eventfd_and_persistent_epoll();
   idroid::kevent::test_machport_readd_resamples_enabled();
+  idroid::kevent::test_exec_clears_machport_hooks();
   if (idroid::kevent::g_failures) return 1;
   puts("keventactivetest: all ok");
   return 0;

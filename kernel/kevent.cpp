@@ -2979,9 +2979,22 @@ void reset_after_fork() {
 void reset_after_exec() {
   // Host helpers survive exec. Keep their lock, threads and epoll instance.
   // proc_main and EV_DELETE must finish accessing each watch before removal.
-  KevHold hold;
-  reset_queues(true);
-  kick_timers();
+  struct PortHook { uint32_t name; uint64_t cookie; };
+  std::vector<PortHook> hooks;
+  {
+    KevHold hold;
+    for (int i = 0; i < g_knote_end; ++i) {
+      const Knote& k = g_knotes[i];
+      if (k.used && k.kev.filter == EVFILT_MACHPORT)
+        hooks.push_back({static_cast<uint32_t>(k.kev.ident), k.hook_cookie});
+    }
+    reset_queues(true);
+    kick_timers();
+  }
+  // The task and its port names survive exec, so nothing else ends the old image's hooks:
+  // each exec would leave one more on a port the new image watches again. Cleared without
+  // g_lock, as drop() does; until then the watcher finds no knote for their cookies.
+  for (const PortHook& h : hooks) ipc::clear_ready_hook(h.name, h.cookie);
 }
 
 void wake_timers() { kick_timers(); }
