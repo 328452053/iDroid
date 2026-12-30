@@ -137,8 +137,10 @@ int32_t audit_auid_of(int32_t asid) {
 // bsd_misc.cpp's answer: 0 = whatever was sent (a process that may take on any persona).
 uint32_t g_only_persona = 0;
 uint32_t received_persona(uint32_t sent) { return g_only_persona ? g_only_persona : sent; }
+uint64_t g_killed_copying = 0;  // this process is killed when it copies from here
 bool copy_in(void* dst, uint64_t src, size_t n) {
   if (!n) return true;
+  if (src == g_killed_copying) raise(SIGKILL);
   if (!vm::range_in_guest(src, n)) return false;
   iovec local{dst, n}, remote{reinterpret_cast<void*>(src), n};
   return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == static_cast<ssize_t>(n);
@@ -1107,6 +1109,60 @@ static void blocked_receiver_wakes() {
   ipc::port_destroy(me, out);
   ipc::task_destroy(child, cpid);
   close(named[0]); close(done[0]);
+}
+
+// A server killed while its reply is copied: the client's send-once right and the rights in the
+// reply have left the server's names and are in no queue. The client still hears that no reply
+// comes, and a receive right the reply carried ends.
+static void killed_while_replying() {
+  const int32_t cpid = 5151;
+  const int child = ipc::task_create_for_spawn(cpid, ipc::current_task());
+  const uint32_t reply = ipc::port_allocate(1), carried = ipc::port_allocate(1);
+  const uint32_t server = ipc::task_port_name(child, cpid);
+  constexpr uint32_t kOnce = 0x5003, kCarried = 0x5103;  // their names in the server
+  check(child >= 0 && !ipc::port_insert_right(carried, carried, 20 /*MAKE_SEND*/) &&
+            !ipc::port_insert_right_task(server, kOnce, reply, 21 /*MAKE_SEND_ONCE*/) &&
+            !ipc::port_insert_right_task(server, kCarried, carried, 16 /*MOVE_RECEIVE*/),
+        "killed reply: a server with its client's reply port");
+  const pid_t pid = fork();
+  if (!pid) {
+    ipc::become_task(child);
+    uint8_t* memory = guest_arena(4096);
+    const uint64_t address = trap::g_killed_copying = reinterpret_cast<uint64_t>(memory);
+    // header, descriptor count, a port descriptor, an out-of-line descriptor
+    uint32_t msg[14] = {0x80000000u | 18 /*MOVE_SEND_ONCE*/, sizeof msg, kOnce, 0, 0, 77, 2,
+                        kCarried, 0, 16u << 16 /*MOVE_RECEIVE*/, 0, 0, 1u << 8 | 1u << 24, 4096};
+    memcpy(msg + 10, &address, 8);
+    trap::Ctx ctx{};
+    ipc::MsgArgs a{};
+    a.options = 1;  // MACH_SEND_MSG
+    a.bits = msg[0];
+    a.send_size = sizeof msg;
+    a.remote = kOnce;
+    a.id = 77;
+    a.buf = reinterpret_cast<uint64_t>(msg);
+    ipc::mach_msg(ctx, a);
+    _exit(1);
+  }
+  int st = 0;
+  check(pid > 0 && waitpid(pid, &st, 0) == pid && WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL,
+        "killed reply: the server is killed while its reply is copied");
+  ipc::task_destroy(child, cpid);
+  uint8_t rcv[128] = {};
+  trap::Ctx ctx{};
+  ipc::MsgArgs a{};
+  a.options = 2 | 0x100;  // MACH_RCV_MSG, MACH_RCV_TIMEOUT 0
+  a.buf = reinterpret_cast<uint64_t>(rcv);
+  a.rcv_size = sizeof rcv;
+  a.rcv_name = reply;
+  uint32_t id = 0, type = 0;
+  const bool heard = ipc::mach_msg(ctx, a) == ipc::MACH_MSG_SUCCESS;
+  memcpy(&id, rcv + 20, 4);
+  check(heard && id == 71 /*MACH_NOTIFY_SEND_ONCE*/, "killed reply: its client gets a send-once notification");
+  check(!ipc::port_type(carried, &type) && type == 0x100000 /*DEAD_NAME*/, "killed reply: the port it carried ends");
+  ipc::port_destroy(ipc::current_task(), carried);
+  ipc::port_destroy(ipc::current_task(), reply);
+  ipc::port_deallocate(server);
 }
 
 // The state letter of process `pid` in /proc (R running, S sleeping, T stopped), 0 if unknown.
@@ -2650,6 +2706,7 @@ int main(int argc, char** argv) {
   ipc::eventlink_destroy(ends[0]);
   ipc::port_deallocate(ends[1]);
   exception_raise_task_ends();
+  killed_while_replying();
   blocked_receiver_wakes();
   blocked_receiver_round_trip();
   uint32_t port = ipc::port_allocate(1);  // MACH_PORT_RIGHT_RECEIVE

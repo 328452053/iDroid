@@ -259,10 +259,22 @@ struct ExcAction {
   int32_t flavor;
 };
 
+struct Msg;
+
+// What a task is sending: the right the message goes to, from the time it has left the task's
+// names, and the message, until it is queued or destroyed (all under one hold of the IPC lock).
+// If the task is killed in between, task_destroy() releases both from here.
+struct Sending {
+  Msg* msg;
+  uint32_t dest, dest_gen;
+  uint8_t dest_right;
+};
+
 struct Task {
   bool used;
   uint32_t gen;                 // monotonic generation across task slot reuse
   int32_t pid;
+  Sending sending;
   uint32_t task_port;           // port id of its task port
   uint32_t task_name_port;      // port id of its restricted task_name port
   uint64_t special[16];         // special ports (port keys, a send right each)
@@ -1032,6 +1044,14 @@ void destroy_set(uint32_t set_id, bool wake_self = true) {
 void destroy_msg(Msg* m);
 void enqueue(uint32_t port_id, Msg* m);
 
+// If `m` is the message this task is sending, it is about to have another owner, or none. A kill can
+// come at any instruction: the compiler must not move this past what follows.
+void end_sending(const Msg* m) {
+  Sending& sending = g->tasks[g_task].sending;
+  if (sending.msg == m) sending = {};
+  std::atomic_signal_fence(std::memory_order_seq_cst);
+}
+
 // A notification from the kernel: header + NDR + one u32 (mscount / name).
 void notify(NotifyRef r, uint32_t msgid, uint32_t value) {
   if (!notify_alive(r)) return;
@@ -1198,6 +1218,7 @@ void release_right(uint32_t id, uint32_t gen, uint8_t right) {
 
 void destroy_msg(Msg* m) {
   if (!m) return;
+  end_sending(m);
   if (m->has_io_notifier) {
     // An unread callback gone: the next change sends another.
     if (const uint32_t id = port_for_key(m->io_notifier)) g->ports[id].interest_queued = false;
@@ -1350,6 +1371,7 @@ void enqueue(uint32_t id, Msg* m) {
   }
   const bool was_empty = p.head == nullptr;
   m->next = nullptr;
+  end_sending(m);
   if (p.tail) p.tail->next = m;
   else p.head = m;
   p.tail = m;
@@ -1655,8 +1677,15 @@ bool copyin_in(int t, uint32_t name, uint32_t disposition, uint32_t* id_out, uin
         *id_out = kDead;
         return true;
       }
-      if (--e->sonce == 0 && !e->recv && !e->send_urefs) free_name_in(t, name);
+      --e->sonce;
+      // Handed over before the name goes: a sender killed here must not take a client's reply
+      // right with it (Task::sending).
+      std::atomic_signal_fence(std::memory_order_seq_cst);
       *right_out = R_SEND_ONCE;
+      *gen_out = gen;
+      *id_out = id;
+      std::atomic_signal_fence(std::memory_order_seq_cst);
+      if (!e->sonce && !e->recv && !e->send_urefs) free_name_in(t, name);
       break;
     case 19:  // COPY_SEND
       if (!e->send_urefs && (!alive || p.kind != Kind::kKobj)) return false;
@@ -1787,6 +1816,7 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
                     uint32_t voucher, uint32_t id, Sender sender, Msg** out,
                     DeallocList* deallocs = nullptr) {
   Msg* m = shm::make<Msg>();
+  g->tasks[g_task].sending.msg = m;
   m->complex = (bits & 0x80000000u) != 0;
   m->id = id;
   // Kernel replies and notifications carry the kernel's fixed tokens (fill_trailer). Avoid
@@ -1805,14 +1835,14 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
   const uint32_t vdisp = (bits >> 16) & 0x1F;
   if (vdisp) {
     if (uint64_t verr = validate_voucher(bits, voucher)) {
-      shm::free(m);
+      destroy_msg(m);
       return verr;
     }
     if (voucher) {
       uint32_t vgen = 0;
       uint8_t vr = R_NONE;
       if (!copyin(voucher, vdisp, &m->voucher_port, &vgen, &vr)) {
-        shm::free(m);
+        destroy_msg(m);
         return MACH_SEND_INVALID_VOUCHER;
       }
     }
@@ -1879,10 +1909,8 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
               return 0x1000000c;  // MACH_SEND_INVALID_MEMORY
             }
             d.data = static_cast<uint8_t*>(shm::alloc_raw(sz));
+            m->ndesc = i + 1;  // from here on, the copy goes with the message
             if (!trap::copy_in(d.data, addr, sz)) {
-              shm::free(d.data);
-              d.data = nullptr;
-              m->ndesc = i;
               destroy_msg(m);
               return 0x1000000c;  // MACH_SEND_INVALID_MEMORY
             }
@@ -1922,11 +1950,12 @@ uint64_t copyin_msg(const uint8_t* buf, uint32_t size, uint32_t bits, uint32_t l
         d.ports = shm::make<uint32_t>(cnt ? cnt : 1);
         d.port_gens = shm::make<uint32_t>(cnt ? cnt : 1);
         d.rights = shm::make<uint8_t>(cnt ? cnt : 1);
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+        m->ndesc = i + 1;  // from here on, the names taken go with the message
         for (uint32_t k = 0; k < cnt; ++k) {
           if (!copyin(nm[k], raw[10], &d.ports[k], &d.port_gens[k], &d.rights[k])) {
             // The names before this one were taken: they go with the message.
             d.count = k;
-            m->ndesc = i + 1;
             destroy_msg(m);
             return MACH_SEND_INVALID_RIGHT;
           }
@@ -2770,6 +2799,11 @@ void task_destroy(int t, int32_t pid) {
   Entry* tbl = names(t);
   uint32_t hi = tk.name_hi;
   if (hi > kMaxNames) hi = kMaxNames;
+  // It was killed while it sent a message: whoever waits for a reply hears that none comes.
+  const Sending sending = tk.sending;
+  tk.sending = {};
+  destroy_msg(sending.msg);
+  release_right(sending.dest, sending.dest_gen, sending.dest_right);
   for (uint32_t i = 0x10; i < hi; ++i) {
     Entry& e = tbl[i];
     if (!e.used) {
@@ -5182,9 +5216,11 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
             waitp->send_waiters.fetch_add(1, std::memory_order_relaxed);
           }
           if (!waitp) {
-            uint32_t dest_id = 0, dest_gen = 0;
-            uint8_t right = R_NONE;
-            if (!copyin(a.remote, remote_disp, &dest_id, &dest_gen, &right) || !dest_id || dest_id == kDead) {
+            Sending& sending = g->tasks[g_task].sending;
+            const bool taken = copyin(a.remote, remote_disp, &sending.dest, &sending.dest_gen, &sending.dest_right);
+            const uint32_t dest_id = sending.dest, dest_gen = sending.dest_gen;
+            const uint8_t right = sending.dest_right;
+            if (!taken || !dest_id || dest_id == kDead) {
               Entry* de = entry(a.remote);
               ILOG(kMissing, "ikernel: pid %d send id %#x to %#x: invalid dest (%s, was port %u)",
                    g->tasks[g_task].pid, a.id, a.remote,
@@ -5197,6 +5233,8 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
               if (!send_err) {
                 m->dest_right = right == R_RECEIVE ? static_cast<uint8_t>(R_SEND) : right;
                 if (right == R_SEND) {
+                  sending.dest = 0;  // the message has it
+                  std::atomic_signal_fence(std::memory_order_seq_cst);
                   m->dest_send_port = dest_id;
                   m->dest_send_gen = dest_gen;
                 }
