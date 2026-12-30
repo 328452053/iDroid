@@ -2560,6 +2560,12 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         return e.getPointerCount() > 0 && e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE;
     }
 
+    /** A touchpad's two-finger scroll as Android 14 and later deliver it (TouchpadScroll). */
+    private static boolean twoFingerSwipe(MotionEvent e) {
+        return Build.VERSION.SDK_INT >= 34
+                && e.getClassification() == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE;
+    }
+
     private static int mouseButtonMask(MotionEvent e) {
         int s = e.getButtonState();
         int mask = 0;
@@ -2607,6 +2613,32 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             } else if (action != MotionEvent.ACTION_SCROLL) {
                 return true;
             }
+        }
+        if (twoFingerSwipe(e)) {
+            // A touchpad's two-finger scroll is one fake finger (TouchpadScroll). It comes down
+            // where Android's pointer is, which the swipe does not move: the Mac's pointer goes
+            // there first, as for a wheel below, and stays. Each move's distance is the Mac's
+            // wheel, a batch as one packet: the packet has no time of its own. A cancel ends
+            // the fake finger as it ends any other.
+            if (action == MotionEvent.ACTION_DOWN) {
+                mouseHasLast = false;
+                updateMousePointer(e, viewW, viewH, fromExternal, mouseButtons);
+                return true;
+            }
+            if (action == MotionEvent.ACTION_MOVE) {
+                float dy = 0f, dx = 0f;
+                for (int h = 0; h < e.getHistorySize(); h++) {
+                    dy = TouchpadScroll.add(dy,
+                            e.getHistoricalAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE, h));
+                    dx = TouchpadScroll.add(dx,
+                            e.getHistoricalAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE, h));
+                }
+                dy = TouchpadScroll.add(dy, e.getAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE));
+                dx = TouchpadScroll.add(dx, e.getAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE));
+                if (dy != 0f || dx != 0f) link.wheel(TouchpadScroll.wheel(dy), TouchpadScroll.wheel(dx));
+                return true;
+            }
+            if (action == MotionEvent.ACTION_UP) return true;
         }
         if (action == MotionEvent.ACTION_SCROLL) {
             float vy = e.getAxisValue(MotionEvent.AXIS_VSCROLL);
