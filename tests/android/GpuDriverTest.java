@@ -471,6 +471,12 @@ public class GpuDriverTest {
                 Arrays.asList("--system-env", "CA_VIBRANT_CLAMP_LIMIT=1")) >= 0;
         if (clamped != expected)
             throw new AssertionError("vibrancy clamp for " + device + "/" + attempt.probe);
+        boolean edrPinned = java.util.Collections.indexOfSubList(options,
+                Arrays.asList("--system-env", "CA_DISPLAY_EDR_HEADROOM=1.0")) >= 0;
+        boolean compOff = java.util.Collections.indexOfSubList(options,
+                Arrays.asList("--system-env", "CA_DISABLE_HDR_DISPLAY_COMPENSATION=1")) >= 0;
+        if (edrPinned != device.ios() || compOff != device.ios())
+            throw new AssertionError("SDR HDR env for " + device + "/" + attempt.probe);
     }
 
     private static void checkHostIsolation(File log) throws Exception {
