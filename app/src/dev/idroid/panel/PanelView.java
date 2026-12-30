@@ -2735,7 +2735,19 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     private void updateMousePointer(MotionEvent e, int viewW, int viewH, boolean fromExternal, int buttons) {
-        float x = e.getX(), y = e.getY();
+        // Android can batch a whole drag reversal into one MOVE. As in MacTouchMouse,
+        // keep the path and timestamps for the Mac's pointer pacer. Never infer a
+        // button transition from history, or replay a hover or wheel as a drag.
+        if (buttons != 0 && buttons == mouseButtons && e.getActionMasked() == MotionEvent.ACTION_MOVE
+                && e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+            for (int h = 0; h < e.getHistorySize(); ++h)
+                mouseSample(timeOf(e, h), e.getHistoricalX(0, h), e.getHistoricalY(0, h),
+                        viewW, viewH, fromExternal, buttons);
+        }
+        mouseSample(timeOf(e), e.getX(), e.getY(), viewW, viewH, fromExternal, buttons);
+    }
+
+    private void mouseSample(long time, float x, float y, int viewW, int viewH, boolean fromExternal, int buttons) {
         if (!Float.isFinite(x) || !Float.isFinite(y)) return;
         float nx, ny;
         synchronized (lock) {
@@ -2750,7 +2762,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             mouseLastY = ny;
             mouseHasLast = true;
             mouseButtons = buttons;
-            link.pointer(timeOf(e), buttons, PanelLink.POINTER_ABSOLUTE, nx, ny);
+            link.pointer(time, buttons, PanelLink.POINTER_ABSOLUTE, nx, ny);
         }
     }
 
