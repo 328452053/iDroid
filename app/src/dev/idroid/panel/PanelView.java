@@ -197,6 +197,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private static final long QUIET_MS = 300, MOVING_MS = 1500, NO_FRAMES_MS = 3000;
 
     private final Object lock = new Object();
+    private int layerEpoch;            // guarded by lock: a GPU handoff retires a pending bitmap copy
     private Bitmap frame;              // guarded by lock
     private final Matrix frameMatrix = new Matrix();
     private boolean portraitLocked;   // UI thread
@@ -1723,6 +1724,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (!DisplayLink.onScreen(this)) return;
         boolean hadFrame;
         synchronized (lock) {
+            ++layerEpoch;
             if (link != null) link.releaseFrameBuffer();
             hadFrame = frame != null;
             frame = null;
@@ -1875,13 +1877,22 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         // Keep a bitmap immutable until the canvas that references it is posted.
         synchronized (drawLock) {
             if (skipLinkFrame()) return false; // GPU may have taken over while waiting
+            Bitmap next;
+            int epoch;
             synchronized (lock) {
-                if (frame == null || frame.getWidth() != width || frame.getHeight() != height) {
-                    frame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-                    resized = true;
-                }
-                frame.copyPixelsFromBuffer(pixels);
+                next = frame;
+                epoch = layerEpoch;
+            }
+            // drawLock protects the pixels. Touch mapping only needs the published geometry.
+            if (next == null || next.getWidth() != width || next.getHeight() != height) {
+                next = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+                resized = true;
+            }
+            next.copyPixelsFromBuffer(pixels);
+            synchronized (lock) {
                 ++linkFrames;
+                if (epoch != layerEpoch) return false; // the GPU took over during the copy
+                frame = next;
             }
         }
         if (resized) {
