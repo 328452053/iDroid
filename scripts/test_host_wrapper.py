@@ -132,6 +132,7 @@ EXPECTED_HOST_ORDER = [
     "displaygeometrytest",
     "displayreleasetest",
     "displayrelaytest",
+    "statusmemtest",
     "keygrabtest",
     "scalertransfertest",
     "clipboardrestoretest",

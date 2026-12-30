@@ -27,6 +27,7 @@ PREBUILT_TESTS="
   displaygeometrytest
   displayreleasetest
   displayrelaytest
+  statusmemtest
   gpuperftest
   iokittest
   isacompattest
@@ -176,6 +177,7 @@ HOST_TESTS="
   displaygeometrytest
   displayreleasetest
   displayrelaytest
+  statusmemtest
   keygrabtest
   scalertransfertest
   clipboardrestoretest
@@ -389,6 +391,7 @@ if [ -x "$CXX" ]; then
   link_test semopentest    tests/host/semopentest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
   link_test freadlinktest  tests/host/freadlinktest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
   link_test displayrefreshtest tests/host/displayrefreshtest.cpp
+  link_test statusmemtest tests/host/statusmemtest.cpp
   link_test displaygatetest tests/host/displaygatetest.cpp
   link_test displayeventstest tests/host/displayeventstest.cpp
   # The app's display code, included whole; section GC drops its JNI entry points, and the
@@ -795,6 +798,10 @@ if [ "$TARGET" = local ] && [ ! -x build/host/semopentest ]; then
     tests/host/semopentest.cpp kernel/bsd_fs.cpp kernel/path.cpp kernel/darwin.cpp \
     kernel/shm.cpp kernel/counter.cpp kernel/proc.cpp kernel/cred.cpp kernel/commpage.cpp \
     -o build/host/semopentest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/statusmemtest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+    tests/host/statusmemtest.cpp -o build/host/statusmemtest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/freadlinktest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
