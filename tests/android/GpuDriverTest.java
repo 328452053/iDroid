@@ -674,6 +674,18 @@ public class GpuDriverTest {
                 throw new AssertionError("watch does not read identity panel");
             if (Gpu.needsIdentityPanel(Device.MAC, null))
                 throw new AssertionError("mac does not read identity panel");
+            if (Gpu.RefreshMode.resolve(null, false, Device.TV, false) != Gpu.RefreshMode.HZ60)
+                throw new AssertionError("tvOS internal unset refresh mode must default to 60 Hz");
+            if (Gpu.RefreshMode.resolve("AUTO", false, Device.TV, false) != Gpu.RefreshMode.AUTO)
+                throw new AssertionError("tvOS explicit AUTO refresh mode must be preserved");
+            if (Gpu.RefreshMode.resolve("HZ30", false, Device.TV, false) != Gpu.RefreshMode.HZ30)
+                throw new AssertionError("tvOS explicit HZ30 refresh mode must be preserved");
+            if (Gpu.RefreshMode.resolve(null, false, Device.TV, true) != Gpu.RefreshMode.AUTO)
+                throw new AssertionError("tvOS external unset refresh mode must stay AUTO");
+            if (Gpu.RefreshMode.resolve(null, false, Device.PHONE, false) != Gpu.RefreshMode.AUTO)
+                throw new AssertionError("iPhone unset refresh mode must stay AUTO");
+            if (Gpu.RefreshMode.resolve(null, true, Device.PHONE, false) != Gpu.RefreshMode.HZ60)
+                throw new AssertionError("legacy cap-60hz must resolve to 60 Hz");
             File argsFile = new File(home, "gpu-host.args");
             try {
                 Files.write(argsFile.toPath(), Arrays.asList(""));
