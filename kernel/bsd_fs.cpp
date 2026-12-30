@@ -1168,7 +1168,7 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
             record_inode_path(devid, parent_ino, pg, true);
             record_dir_path(devid, parent_ino, pg);
           }
-        } else if (path::resolve(pg, true, ph) == 0) {
+        } else if (path::resolve_real(pg, true, ph) == 0) {
           struct stat pst{};
           if (stat(ph, &pst) == 0) {
             parent_ino = pst.st_ino;
@@ -1221,7 +1221,13 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
       case 0x800000: case 0x1000000: { uint8_t z[16] = {}; o.put(z, 16); break; }
       case 0x2000000: o.put64(st.st_ino); break;
       case 0x4000000: o.put64(parent_ino); break;
-      case 0x8000000: o.ref(guest_path, static_cast<uint32_t>(strlen(guest_path) + 1)); break;
+      case 0x8000000: {
+        char name[path::kMax];
+        snprintf(name, sizeof name, "%s", guest_path);
+        path::to_process_name(name);
+        o.ref(name, static_cast<uint32_t>(strlen(name) + 1));
+        break;
+      }
       case 0x10000000: ts(st.st_ctim); break;
       case 0x20000000: break;  // placed first, above
       // DATA_PROTECT_FLAGS: class D (no protection), what F_GETPROTECTIONCLASS answers.
@@ -3256,7 +3262,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         if (sandbox::host_path_denied(hp, false)) { *out = Sys::fail(d::EPERM_); return true; }
       } else {
         if ((e = fd_guest_path(static_cast<int>(a[0]), gpath))) { *out = Sys::fail(e); return true; }
-        path::resolve(gpath, true, hp);
+        path::resolve_real(gpath, true, hp);
       }
       Mount m = mount_of(gpath);
       if (strcmp(m.on, "/") == 0 && d::is_macos_sealed_guest_path(gpath))
@@ -3322,7 +3328,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       uint32_t fl = static_cast<uint32_t>(a[byfd ? 3 : 4]);
       if (byfd) {
         char g[path::kMax];
-        if ((e = fd_guest_path(static_cast<int>(a[0]), g)) || (e = path::resolve(g, true, hp))) { *out = Sys::fail(e); return true; }
+        if ((e = fd_guest_path(static_cast<int>(a[0]), g)) || (e = path::resolve_real(g, true, hp))) { *out = Sys::fail(e); return true; }
       } else if ((e = at(static_cast<int64_t>(a[0]), a[1], !(fl & 1), hp))) {
         *out = Sys::fail(e);
         return true;
@@ -3658,6 +3664,17 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       return true;
     }
     case B_sync: *out = Sys::ok(); return true;
+    case B_chroot: {
+      // XNU chroot(2): only the super-user may move the root, and the name must be a
+      // directory once links are followed (ENOTDIR).
+      if (proc::cred().euid != 0) { *out = Sys::fail(d::EPERM_); return true; }
+      if ((e = copy_in_path(a[0], gpath)) || (e = path::resolve(gpath, true, hp))) { *out = Sys::fail(e); return true; }
+      if (sandbox::host_path_denied(hp, false)) { *out = Sys::fail(d::EPERM_); return true; }
+      e = path::chroot(gpath);
+      if (!e) proc::set_root();
+      *out = e ? Sys::fail(e) : Sys::ok();
+      return true;
+    }
     case B_chdir:
       if ((e = copy_in_path(a[0], gpath)) || (e = path::resolve(gpath, true, hp))) { *out = Sys::fail(e); return true; }
       if (sandbox::host_path_denied(hp, false)) { *out = Sys::fail(d::EPERM_); return true; }
@@ -3927,7 +3944,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
     case B_getattrlist: case B_getattrlistat: case B_fgetattrlist: {
       if (n == B_fgetattrlist) {
         if ((e = fd_guest_path(static_cast<int>(a[0]), gpath))) { *out = Sys::fail(e); return true; }
-        path::resolve(gpath, true, hp);
+        path::resolve_real(gpath, true, hp);
         *out = do_getattrlist(hp, gpath, a[1], a[2], a[3], a[4], static_cast<int>(a[0]));
         return true;
       }
@@ -4061,7 +4078,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         return true;
       }
       const bool sealed = dir_host[0] != 0;
-      if (!sealed && (e = path::resolve(dir_guest, true, dir_host))) { *out = Sys::fail(e); return true; }
+      if (!sealed && (e = path::resolve_real(dir_guest, true, dir_host))) { *out = Sys::fail(e); return true; }
       char ch[path::kMax], cg[path::kMax];
       BulkDirectory bulk{al, sealed ? dir_host : nullptr};
       const size_t hlen = strlen(dir_host);

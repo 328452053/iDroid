@@ -38,6 +38,7 @@ PREBUILT_TESTS="
   logtest
   memwarmtest
   mutexslottest
+  chroottest
   objectlisttest
   pathtest
   protectedreadtest
@@ -112,6 +113,7 @@ HOST_TESTS="
   personatest
   semtest
   mutexslottest
+  chroottest
   sysvsemtest
   sysvshmtest
   codesigntest
@@ -287,6 +289,7 @@ if [ -x "$CXX" ]; then
   link_test rlimittest     tests/host/rlimittest.cpp "$OBJ/rlimit.o"
   link_test semtest        tests/host/semtest.cpp "$OBJ/sem.o" "$OBJ/shm.o"
   link_syscall_test mutexslottest -Wl,--wrap=_ZN6idroid9diskimage9plan_execEPKcPKS2_RNS0_11ExecRequestE
+  link_syscall_test chroottest -Wl,--wrap=_ZN6idroid9diskimage9plan_execEPKcPKS2_RNS0_11ExecRequestE
   link_test sysvsemtest    tests/host/sysvsemtest.cpp "$OBJ/sysv_sem.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o"
   link_test sysvshmtest    tests/host/sysvshmtest.cpp "$OBJ/sysv_shm.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o"
   link_test bsdproctest    tests/host/bsdproctest.cpp "$OBJ/bsd_proc.o"

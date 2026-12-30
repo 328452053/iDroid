@@ -532,6 +532,9 @@ DiskIO disk_io(int host_pid);
 // Track the process-wide virtual working directory in the shared process table for cross-process queries.
 void set_cwd(const char* guest_cwd);
 bool cwd_of(int32_t pid, char* out, size_t cap);
+void set_root();
+void sync_root();
+bool root_of(int32_t pid, char* out, size_t cap);
 
 bool coalition_of_pid(int32_t pid, uint64_t (&ids)[2]);
 struct CoalitionEntry {
