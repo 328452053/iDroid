@@ -258,8 +258,10 @@ function attachments(issue, comments) {
 }
 
 function fieldValue(body, heading) {
-    const escaped = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const match = new RegExp(`^###[ \\t]*${escaped}[ \\t]*$([\\s\\S]*?)(?=^###\\s|(?![\\s\\S]))`, 'm').exec(body || '');
+    const title = text => `^###[ \\t]*${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*$`;
+    // Reporters use headings inside What happens (#5367). Only Logs follows that textarea.
+    const end = heading === FIELDS.what ? title(FIELDS.logs) : '^###\\s';
+    const match = new RegExp(`${title(heading)}([\\s\\S]*?)(?=${end}|(?![\\s\\S]))`, 'm').exec(body || '');
     const value = match ? match[1].trim() : '';
     return value && value !== '_No response_' ? value : null;
 }

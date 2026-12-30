@@ -217,6 +217,17 @@ function triageComment(id, { state = 'done', created_at = '2026-12-14T00:30:00Z'
     return comment('github-actions[bot]', `Earlier triage.\n\n${marker(id, state)}\n*iDroid Bot*`, { created_at });
 }
 
+test('What happens keeps Markdown headings up to the Logs field', () => {
+    const what = '### Description\n\nThe app exits.\n\n### Logs from the app\n\nNo window appeared.';
+    const body = FORM(LOG_URL).replace('The screen freezes about 20 seconds after the Home Screen.', what);
+    const fields = parseFields(body);
+    assert.equal(fields.what, what);
+    assert.equal(fields.logs, LOG_URL);
+    assert.equal(parseFields('### What happens\r\nA\r\n### 问题描述\r\nB\r\n### Logs\r\n_No response_').what,
+        'A\r\n### 问题描述\r\nB');
+    assert.equal(parseFields('### What happens\n' + what).what, what);
+});
+
 test('reads the issue form, with "_No response_" as no answer', () => {
     const fields = parseFields(FORM('_No response_'));
     assert.equal(fields.version, '0.7.1');
