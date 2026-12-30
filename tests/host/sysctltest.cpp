@@ -422,6 +422,20 @@ static void test_hw_optional_features() {
   idroid::vm::g_guest_hi = old_hi;
 }
 
+// Microsoft Teams for the Mac aborts where hw.packages is missing.
+static void test_hw_packages() {
+  using namespace idroid::trap;
+  const uint64_t old_hi = idroid::vm::g_guest_hi;
+  idroid::vm::g_guest_hi = UINT64_MAX;
+  const char name[] = "hw.packages";
+  const Entry* e = by_name(name, sizeof name - 1);
+  int32_t v = -1;
+  uint64_t len = sizeof v;
+  const bool ok = e && !read_value(*e, reinterpret_cast<uint64_t>(&v), reinterpret_cast<uint64_t>(&len)).err;
+  check(ok && len == sizeof v && v == 1, "hw.packages is one processor");
+  idroid::vm::g_guest_hi = old_hi;
+}
+
 static void test_grade_cputype() {
   using namespace idroid;
   const uint64_t old_hi = vm::g_guest_hi;
@@ -575,6 +589,7 @@ int main() {
   test_boot_time();
   test_hw_optional_features();
   test_read_only_system_volume();
+  test_hw_packages();
   auto make_copy_in = [](GuestMem* m) {
     return [m](void* dst, uint64_t src, size_t n) -> bool {
       if (m->fail_copy_in || src != kLenAddr || n != sizeof(uint64_t)) return false;

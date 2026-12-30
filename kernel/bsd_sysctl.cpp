@@ -240,6 +240,10 @@ const Entry kEntries[] = {
     {"hw.physicalcpu_max", {0}, [] { return i32(ncpu()); }},
     {"hw.logicalcpu", {0}, [] { return i32(ncpu()); }},
     {"hw.logicalcpu_max", {0}, [] { return i32(ncpu()); }},
+    // How many processors those cores are in: XNU says 1 on arm64, whatever the chip
+    // (bsd/kern/kern_mib.c).
+    // Microsoft Teams for the Mac aborts where the name is missing.
+    {"hw.packages", {0}, [] { return i32(1); }},
     {"hw.cputype", {0}, [] { return i32(0x0100000C); }},
     {"hw.cpusubtype", {0}, [] { return i32(static_cast<int32_t>(identity::get().cpu_subtype)); }},
     {"hw.cpu64bit_capable", {0}, [] { return i32(1); }},
