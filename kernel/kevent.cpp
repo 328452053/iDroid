@@ -815,6 +815,19 @@ void unwatch_edge(Knote& k) {
   k.watch_key = 0;
 }
 
+// Whether epoll's `events` say that the knote's file is at its end. An error alone is one for a
+// pipe without a reader, not for a datagram socket: a port found closed is only a pending error
+// there (XNU's filt_soread_common, "temporary udp error"). The socket stays connected, and the
+// next datagram arrives as ever.
+bool at_end(const Knote& k, uint32_t events) {
+  if (events & (k.kev.filter == EVFILT_WRITE ? EPOLLHUP : EPOLLHUP | EPOLLRDHUP)) return true;
+  if (!(events & EPOLLERR)) return false;
+  int type = 0;
+  socklen_t len = sizeof type;
+  return getsockopt(static_cast<int>(k.kev.ident), SOL_SOCKET, SO_TYPE, &type, &len) != 0 ||
+         type == SOCK_STREAM || type == SOCK_SEQPACKET;
+}
+
 // Ordinary registration data is a nonnegative fd. Edge registrations set bit 63.
 constexpr uint64_t kNetworkEvent = 1ull << 62;
 constexpr uint64_t kVnodeEvent = 1ull << 61;
@@ -966,9 +979,7 @@ void* epoll_main(void*) {
         int j = fd & 0xffff;
         Knote& k = g_knotes[j];
         if (k.edge_fd < 0 || k.watch_key != evs[i].data.u64) continue;
-        if (k.kev.filter == EVFILT_WRITE ? (events & (EPOLLERR | EPOLLHUP))
-                                         : (events & (EPOLLERR | EPOLLHUP | EPOLLRDHUP)))
-          k.kev.flags |= EV_EOF;
+        if (at_end(k, events)) k.kev.flags |= EV_EOF;
         activate(j);
         continue;
       }
@@ -989,20 +1000,22 @@ void* epoll_main(void*) {
           // needs to drain the response and may write to the other half. Never read
           // SO_ERROR here: the pending error belongs to the guest.
           uint32_t previous = k.sock_state;
-          if (events & (EPOLLERR | EPOLLHUP)) k.sock_state = kDisconnected | kReadClosed | kWriteClosed;
-          else {
+          if (at_end(k, events & (EPOLLERR | EPOLLHUP))) {
+            k.sock_state = kDisconnected | kReadClosed | kWriteClosed;
+          } else {
             k.sock_state |= kConnected;
             if (events & EPOLLRDHUP) k.sock_state |= kReadClosed;
           }
           // A newly asserted flag triggers delivery of all requested current levels.
           if (!(k.sock_state & ~previous & k.kev.fflags)) {
-            uint32_t next = epoll_events(k);
+            // epoll repeats a datagram socket's error until the guest takes it: not armed again
+            // until the guest changes the filter.
+            uint32_t next = (events & EPOLLERR) ? 0 : epoll_events(k);
             k.in_epoll = next != 0;
             remaining |= next;
             continue;
           }
-        } else if (k.kev.filter == EVFILT_WRITE ? (events & (EPOLLERR | EPOLLHUP))
-                                                : (events & (EPOLLERR | EPOLLHUP | EPOLLRDHUP))) {
+        } else if (at_end(k, events)) {
           k.kev.flags |= EV_EOF;
         }
         activate(j);
@@ -1902,7 +1915,7 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t* data_bottom, bool st
       if (polled > 0) {
         // Never read SO_ERROR here: Linux clears sk_err on read, so the pending
         // error belongs to the guest's getsockopt(SO_ERROR) (see epoll_main).
-        if (pf.revents & (POLLERR | POLLHUP | POLLRDHUP)) out->flags |= EV_EOF;
+        if (at_end(k, static_cast<uint32_t>(pf.revents))) out->flags |= EV_EOF;
         if (pf.revents & POLLPRI) out->data = 1;
       }
       k.active = false;
@@ -1927,7 +1940,8 @@ bool produce(int i, Kev* out, uint64_t* data_top, uint64_t* data_bottom, bool st
         epoll_arm(i);  // not delivered: still enabled, waits for the next readiness
         return false;
       }
-      if (polled > 0 && (pf.revents & POLLERR)) {
+      // All of poll's flags: a shutdown since the activation is the end as well.
+      if (polled > 0 && at_end(k, static_cast<uint32_t>(pf.revents))) {
         // Never read SO_ERROR here: leave the pending error for the guest.
         out->flags |= EV_EOF;
       }
