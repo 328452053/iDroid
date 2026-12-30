@@ -202,6 +202,8 @@ int resolve(const char* guest, bool, char* host_out, char*, const char*, bool) {
 }  // namespace path
 namespace memobj {
 bool prepare_write(uint64_t, uint64_t) { return false; }
+uint64_t first_protected(uint64_t addr, uint64_t len) { return addr + len; }
+uint32_t ranges_to_search() { return 0; }
 }  // namespace memobj
 namespace kevent {
 bool watch_network(int fd) {

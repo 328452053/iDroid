@@ -13,6 +13,7 @@
 #include <linux/filter.h>
 #include <linux/tcp.h>
 #include <net/if.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/eventfd.h>
 #include <sys/inotify.h>
@@ -1614,6 +1615,39 @@ bool local_dgram(int fd) {
     if (state == kLocalDgramOther) return false;
   }
   return local_dgram_probe(fd);
+}
+
+// Before a receive into iov: Linux drops a datagram whose copy faults, so on any socket but a
+// stream the buffer's protected pages (memobj.h) are let go first. False: nothing is queued and
+// the call does not wait, so its answer is EAGAIN and the pages stay protected. That is not left
+// to the host's call, which would lose a datagram that comes in between.
+bool prepare_datagram(int fd, const iovec* iov, int count, int flags) {
+  auto datagrams = [fd] {
+    int type = 0;
+    socklen_t len = sizeof type;
+    return getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) == 0 && type != SOCK_STREAM;
+  };
+  auto held = [&] {
+    for (int i = 0; i < count; ++i) {
+      const uint64_t at = reinterpret_cast<uint64_t>(iov[i].iov_base), len = iov[i].iov_len;
+      if (len && memobj::first_protected(at, len) < at + len) return true;
+    }
+    return false;
+  };
+  // The cheaper question first: with many ranges to look through, that is the host call.
+  const bool many = memobj::ranges_to_search() > 100;
+  if (many ? !datagrams() || !held() : __builtin_expect(!held(), 1) || !datagrams()) return true;
+  // MSG_OOB is an error on all of them but UDP, whose receive does not look at it.
+  int protocol = 0;
+  socklen_t size = sizeof protocol;
+  if ((flags & MSG_OOB) && (getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, &protocol, &size) != 0 || protocol != IPPROTO_UDP))
+    return true;
+  // Not a peek, which would take the socket's pending error from the call.
+  pollfd queued{fd, POLLIN, 0};
+  if (poll(&queued, 1, 0) == 0 && ((flags & MSG_DONTWAIT) || (fcntl(fd, F_GETFL) & O_NONBLOCK))) return false;
+  for (int i = 0; i < count; ++i)
+    memobj::prepare_write(reinterpret_cast<uint64_t>(iov[i].iov_base), iov[i].iov_len);
+  return true;
 }
 
 // Local datagram sockets. Darwin puts a datagram straight into its receiver's buffer: where
@@ -3516,6 +3550,7 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
                        SYS_recvmsg, fd, reinterpret_cast<long>(&msg), flags))
                  : recvmsg(fd, &msg, flags);
     };
+    if (!prepare_datagram(fd, iovs.data(), h.count, flags)) return Sys::fail(d::EAGAIN_);
     r = do_recvmsg();
     if (r < 0 && errno == EFAULT) {
       bool prepared = false;
@@ -6438,6 +6473,11 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
           };
           {
             threads::BlockingGuard bg(!(rflags & MSG_DONTWAIT) && threads::fd_may_block(fd));
+            const iovec iov{reinterpret_cast<void*>(a[1]), a[2]};
+            if (!prepare_datagram(fd, &iov, 1, rflags)) {
+              *out = Sys::fail(d::EAGAIN_);
+              return true;
+            }
             r = receive();
             if (r < 0 && errno == EFAULT && memobj::prepare_write(a[1], a[2])) r = receive();
           }

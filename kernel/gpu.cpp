@@ -2329,6 +2329,29 @@ bool prepare_write(uint64_t addr, uint64_t len) {
   return changed;
 }
 
+uint64_t first_protected(uint64_t lo, uint64_t hi) {
+  if (lo >= hi || g_pool_watch_active.load(std::memory_order_relaxed) == 0) return hi;
+  struct Guard {
+    Guard() { g_watch_fault_inflight.fetch_add(1, std::memory_order_acq_rel); }
+    ~Guard() { g_watch_fault_inflight.fetch_sub(1, std::memory_order_release); }
+  } inflight;
+  if (!g_watch_rpc.load(std::memory_order_acquire)) return hi;
+  const uint64_t host_page = static_cast<uint64_t>(pool_watch_host_step()) << 12;
+  for (const auto& b : g_watch_blocks) {
+    if (b.active.load(std::memory_order_acquire) != 1) continue;
+    const uint64_t end = std::min(hi, b.end);
+    for (uint64_t va = std::max(lo, b.va) & ~(host_page - 1ull); va < end; va += host_page) {
+      const uint64_t pool_page = (b.pool_offset + (va - b.va)) >> 12;
+      if (pool_page >= gpulink::kPoolWatchPages) break;
+      const uint8_t st = g_watch_page_state[pool_page].load(std::memory_order_acquire);
+      if (st == kPoolPageNone || st == kPoolPageRestored || st == kPoolPageGuestBlocked) continue;
+      hi = std::max(va, lo);
+      break;
+    }
+  }
+  return hi;
+}
+
 bool is_watched_writable(uint64_t lo, uint64_t hi) {
   if (lo >= hi || g_pool_watch_active.load(std::memory_order_relaxed) == 0) return false;
   struct Guard {
