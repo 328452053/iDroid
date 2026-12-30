@@ -192,8 +192,12 @@ def fetch_member(url: str, out_dir: str, m: dict) -> None:
     part = whole + ".part"
     if os.path.exists(whole):
         if os.path.getsize(whole) == m["usize"]:
-            print(f"[fetch] already present: {m['basename']} ({m['usize']:,} bytes)", flush=True)
-            return
+            # A failed install can leave a full-sized but corrupt member for every retry.
+            print(f"[fetch] verifying CRC32 of cached {m['basename']}...", flush=True)
+            if file_crc32(whole) == m["crc"]:
+                print(f"[fetch] already present: {m['basename']} ({m['usize']:,} bytes)", flush=True)
+                return
+            print(f"[fetch] {m['basename']}: cached CRC mismatch, fetching again", flush=True)
         os.remove(whole)
 
     have = os.path.getsize(part) if os.path.exists(part) else 0

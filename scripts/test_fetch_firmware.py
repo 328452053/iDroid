@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests for docker/fetch-firmware.py's retry handling."""
+"""Tests for docker/fetch-firmware.py's cache and retry handling."""
 
 import importlib.util
 import io
@@ -51,6 +51,52 @@ class FetchFirmwareTest(unittest.TestCase):
             fetch_firmware.fetch_member("https://example.invalid/archive.ipsw", out, member)
             self.assertEqual((Path(out) / "member.bin").read_bytes(), data)
             self.assertFalse(part.exists())
+
+    def test_same_size_corrupt_member_is_replaced_then_reused(self):
+        url = "https://example.invalid/archive.ipsw"
+        for method in (0, 8):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as out:
+                member, raw, data = self.deflated_member()
+                if method == 0:
+                    raw = data
+                    member.update(method=0, csize=len(raw))
+                whole = Path(out) / member["basename"]
+                whole.write_bytes(b"?" + data[1:])
+                response = io.BytesIO(raw)
+                response.status = 206
+                response.headers = {"Content-Range": f"bytes 10-{9 + len(raw)}/100"}
+                with (
+                    patch.object(fetch_firmware.urllib.request, "urlopen", return_value=response) as get,
+                    patch.object(fetch_firmware.time, "sleep", side_effect=AssertionError("unexpected retry")),
+                ):
+                    fetch_firmware.fetch_member(url, out, member)
+                    self.assertEqual(whole.read_bytes(), data)
+                    self.assertEqual(list(Path(out).iterdir()), [whole])
+                    fetch_firmware.fetch_member(url, out, member)
+                    get.assert_called_once()
+                    self.assertEqual(get.call_args.args[0].get_header("Range"), f"bytes=10-{9 + len(raw)}")
+
+    def test_bad_cache_keeps_a_complete_compressed_part(self):
+        member, raw, data = self.deflated_member()
+        with tempfile.TemporaryDirectory() as out, patch.object(fetch_firmware.urllib.request, "urlopen") as get:
+            whole = Path(out) / member["basename"]
+            whole.write_bytes(b"?" + data[1:])
+            (Path(out) / "member.bin.part").write_bytes(raw)
+            fetch_firmware.fetch_member("https://example.invalid/archive.ipsw", out, member)
+            get.assert_not_called()
+            self.assertEqual(whole.read_bytes(), data)
+            self.assertEqual(list(Path(out).iterdir()), [whole])
+
+    def test_cache_read_error_preserves_member(self):
+        member, _, data = self.deflated_member()
+        with tempfile.TemporaryDirectory() as out, patch.object(fetch_firmware.urllib.request, "urlopen") as get:
+            whole = Path(out) / member["basename"]
+            whole.write_bytes(data)
+            with patch.object(fetch_firmware, "file_crc32", side_effect=OSError("read failed")):
+                with self.assertRaisesRegex(OSError, "read failed"):
+                    fetch_firmware.fetch_member("https://example.invalid/archive.ipsw", out, member)
+            get.assert_not_called()
+            self.assertEqual(whole.read_bytes(), data)
 
     def test_failed_publish_preserves_compressed_part_for_restart(self):
         member, raw, data = self.deflated_member()
