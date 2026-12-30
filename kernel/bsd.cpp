@@ -1722,6 +1722,11 @@ Sys do_fcntl(const uint64_t* a) {
       const bool on = static_cast<int>(arg) != 0;
       return host(fcntl(fd, F_SETFL, on ? flags | O_NOATIME : flags & ~O_NOATIME));
     }
+    case 58: {  // F_CHECK_OPENEVT: report opens of this file to the Mac's AV hooks, which do not exist
+      struct stat st;  // here. The answer is the mark it had: none.
+      if (fstat(fd, &st) != 0) return Sys::fail(d::err(errno));
+      return fd_of_a_file(fd, st) ? Sys::ok() : Sys::fail(d::EBADF_);
+    }
     case 0: return duplicated(fd, fcntl(fd, F_DUPFD, static_cast<int>(arg)));
     case 67: {
       int copy;
@@ -5679,10 +5684,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       if (!copy_in(fsid_pair, a[0], sizeof fsid_pair) || !copy_in(&ino, a[1], sizeof ino))
         return Sys::fail(d::EFAULT_);
       const int32_t fsid = fsid_pair[0];
-      int dflags = static_cast<int>(a[2]);
-      // O_EVTONLY opens a descriptor to be told of changes to; only its number is used
-      // afterwards (fstat, kevent, close), which a plain read-only descriptor answers.
-      dflags &= ~d::O_EVTONLY_;
+      const int dflags = static_cast<int>(a[2]);
       // The flags are open(2)'s, with O_SYMLINK and O_NOFOLLOW_ANY already among them.
       const int lflags = d::open_flags_to_linux(dflags);
       // The descriptor is the call's result, and it is answered only if it is the file that was
