@@ -92,6 +92,7 @@ final class WifiLink {
     private HashSet<Network> observedDuringSeed = new HashSet<>();
     private byte[] last;
     private byte[] lastScans;
+    private boolean lastScansPrivileged;
     private boolean fresh;
     private boolean freshScans;
     private int reportSeq, scanSeq;
@@ -694,6 +695,7 @@ final class WifiLink {
         }
         List<ScanResult> raw = useHostPrivilege()
                 ? HostPrivilege.getPrivilegedWifiScanResults() : null;
+        final boolean fromPrivilege = raw != null;
         if (raw == null && !skipPlatformFallback && canAttemptScan()) {
             WifiManager wm = app.getSystemService(WifiManager.class);
             if (wm != null) {
@@ -753,6 +755,7 @@ final class WifiLink {
         synchronized (lock) {
             if (!started || scanSeq != seq) return;
             lastScans = b.array();
+            lastScansPrivileged = fromPrivilege;
             freshScans = true;
             lock.notifyAll();
         }
@@ -884,22 +887,35 @@ final class WifiLink {
 
     // Permission may have changed since a capabilities callback or between
     // caching a report and reattaching the socket. Check on every delivery.
-    private byte[] forDelivery(byte[] packet) {
-        if (packet.length != 88) return packet;
-        ByteBuffer b = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN);
-        if (b.getInt(0) != MAGIC || b.getInt(80) == 0 || b.getInt(84) == 0 || allowDisplayIdentity()) return packet;
-        byte[] copy = packet.clone();
-        java.util.Arrays.fill(copy, 40, 72, (byte) 0);
-        ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN).putInt(36, FALLBACK_SSID.length);
-        System.arraycopy(FALLBACK_SSID, 0, copy, 40, FALLBACK_SSID.length);
-        System.arraycopy(FALLBACK_BSSID, 0, copy, 72, FALLBACK_BSSID.length);
-        return copy;
+    private byte[] forDelivery(byte[] packet, boolean scansPrivileged) {
+        if (packet.length >= 12) {
+            ByteBuffer b = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN);
+            int magic = b.getInt(0);
+            if (magic == SCAN_MAGIC) {
+                if (b.getInt(8) == 0 || (scansPrivileged && useHostPrivilege()) || allowDisplayIdentity()) {
+                    return packet;
+                }
+                return ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                        .putInt(SCAN_MAGIC).putInt(b.getInt(4)).putInt(0).array();
+            }
+            if (packet.length == 88 && magic == MAGIC) {
+                if (b.getInt(80) == 0 || b.getInt(84) == 0 || allowDisplayIdentity()) return packet;
+                byte[] copy = packet.clone();
+                java.util.Arrays.fill(copy, 40, 72, (byte) 0);
+                ByteBuffer.wrap(copy).order(ByteOrder.LITTLE_ENDIAN).putInt(36, FALLBACK_SSID.length);
+                System.arraycopy(FALLBACK_SSID, 0, copy, 40, FALLBACK_SSID.length);
+                System.arraycopy(FALLBACK_BSSID, 0, copy, 72, FALLBACK_BSSID.length);
+                return copy;
+            }
+        }
+        return packet;
     }
 
     private void run() {
         int attempt = 0;
         while (true) {
             byte[] packet = null;
+            boolean scansPrivileged = false;
             LocalSocket s;
             int seenPoke;
             synchronized (lock) {
@@ -917,6 +933,7 @@ final class WifiLink {
                     fresh = false;
                 } else if (freshScans && lastScans != null) {
                     packet = lastScans;
+                    scansPrivileged = lastScansPrivileged;
                     freshScans = false;
                 }
                 s = socket;
@@ -926,7 +943,7 @@ final class WifiLink {
                 if (s == null) s = connect();
                 if (s == null) return;
                 OutputStream out = s.getOutputStream();
-                out.write(forDelivery(packet));
+                out.write(forDelivery(packet, scansPrivileged));
                 out.flush();
                 attempt = 0;
             } catch (IOException e) {

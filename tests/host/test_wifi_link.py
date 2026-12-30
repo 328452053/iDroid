@@ -260,16 +260,19 @@ STUBS.update({
     "android.os.Process": "public static int myUid() { return 42; }",
     "dev.idroid.panel.Kernel": "static java.io.File home(android.content.Context c) { return new java.io.File(\".\"); }",
     "dev.idroid.panel.Device": """
+        static boolean isIos;
         static Device current(android.content.Context c) { return new Device(); }
-        boolean ios() { return false; }
+        boolean ios() { return isIos; }
     """,
     "dev.idroid.panel.HostPrivilege": """
+        static boolean available;
+        static java.util.List<android.net.wifi.ScanResult> privilegedScans;
         static void onWifiLinkStarted(android.content.Context c) {}
         static void onWifiLinkStopped() {}
-        static boolean isAvailable() { return false; }
-        static boolean startWifiScan() { throw new AssertionError(); }
-        static android.net.wifi.WifiInfo getPrivilegedConnectionInfo() { throw new AssertionError(); }
-        static java.util.List<android.net.wifi.ScanResult> getPrivilegedWifiScanResults() { throw new AssertionError(); }
+        static boolean isAvailable() { return available; }
+        static boolean startWifiScan() { return false; }
+        static android.net.wifi.WifiInfo getPrivilegedConnectionInfo() { return null; }
+        static java.util.List<android.net.wifi.ScanResult> getPrivilegedWifiScanResults() { return privilegedScans; }
     """,
 })
 
@@ -515,6 +518,83 @@ public class WifiReplay {
         checkCounts(4, 3, "revoked permission suppresses scans");
     }
 
+    static void scanPrivacy() throws Exception {
+        // Cache a platform scan result while fine location + Location Services are enabled.
+        app.fine = true;
+        app.location.enabled = true;
+        app.background = true;
+        app.ops.mode = android.app.AppOpsManager.MODE_ALLOWED;
+        android.app.ActivityManager.importance =
+                android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND;
+        HostPrivilege.available = false;
+        Device.isIos = false;
+        WifiLink.start(app);
+        LocalSocket s = take(LocalSocket.opened);
+        report(s, true);
+        ByteBuffer initial = scanPacket(s, 1);
+        int seq = initial.getInt(4);
+
+        // Revoke permission and reconnect: cached platform scans must be redacted to count 0.
+        app.fine = false;
+        s.close();
+        LocalSocket s2 = take(LocalSocket.opened);
+        report(s2, true);
+        ByteBuffer redactedPerm = scanPacket(s2, 0);
+        if (redactedPerm.remaining() != 12 || redactedPerm.getInt(4) != seq)
+            throw new AssertionError("redacted scan packet must preserve seq and drop entries");
+
+        // Turn off Location Services and reconnect without restarting WifiLink:
+        // cached platform scans must be redacted too.
+        app.fine = true;
+        app.location.enabled = true;
+        sendCmdScan(s2, seq + 1);
+        ByteBuffer refreshed = scanPacket(s2, 1);
+        int seq2 = refreshed.getInt(4);
+        app.location.enabled = false;
+        s2.close();
+        LocalSocket s3 = take(LocalSocket.opened);
+        report(s3, true);
+        ByteBuffer redactedLoc = scanPacket(s3, 0);
+        if (redactedLoc.remaining() != 12 || redactedLoc.getInt(4) != seq2)
+            throw new AssertionError("location-off redacted scan must preserve seq and drop entries");
+        WifiLink.stop();
+
+        // Re-cache under platform grant, then enable HostPrivilege while fine location is revoked:
+        // platform-sourced cached scans must still be redacted.
+        app.fine = true;
+        app.location.enabled = true;
+        WifiLink.start(app);
+        LocalSocket s4 = take(LocalSocket.opened);
+        report(s4, true);
+        scanPacket(s4, 1);
+        app.fine = false;
+        Device.isIos = true;
+        HostPrivilege.available = true;
+        s4.close();
+        LocalSocket s5 = take(LocalSocket.opened);
+        report(s5, true);
+        scanPacket(s5, 0);
+        WifiLink.stop();
+
+        // Privileged scans stay visible while HostPrivilege remains active, even without fine location.
+        android.net.wifi.ScanResult privScan = new android.net.wifi.ScanResult();
+        privScan.level = app.wm.level;
+        HostPrivilege.privilegedScans = java.util.Collections.singletonList(privScan);
+        WifiLink.start(app);
+        LocalSocket s6 = take(LocalSocket.opened);
+        report(s6, true);
+        scanPacket(s6, 1);
+
+        // Once HostPrivilege disappears without fine location, replayed privileged scans are redacted.
+        HostPrivilege.available = false;
+        s6.close();
+        LocalSocket s7 = take(LocalSocket.opened);
+        report(s7, true);
+        scanPacket(s7, 0);
+        HostPrivilege.privilegedScans = null;
+        Device.isIos = false;
+    }
+
     static void legacyLocationCheck() throws Exception {
         // Compiled against SDK_INT = 27 without LocationManager.isLocationEnabled().
         app.fine = true;
@@ -537,6 +617,10 @@ public class WifiReplay {
         try {
             if (args.length == 1 && args[0].equals("scan-gate")) {
                 scanGate();
+                return;
+            }
+            if (args.length == 1 && args[0].equals("scan-privacy")) {
+                scanPrivacy();
                 return;
             }
             if (args.length == 1 && args[0].equals("legacy-location")) {
@@ -642,6 +726,9 @@ class WifiLinkTest(unittest.TestCase):
 
     def test_scan_gate(self):
         subprocess.run([*self.replay, "scan-gate"], check=True, timeout=20)
+
+    def test_scan_privacy(self):
+        subprocess.run([*self.replay, "scan-privacy"], check=True, timeout=20)
 
     def test_legacy_api27_location_check(self):
         # Compile against SDK_INT = 27, then swap in a LocationManager without
