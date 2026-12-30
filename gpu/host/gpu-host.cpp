@@ -4999,7 +4999,9 @@ class Host {
     // Placement also needs the measured work when performance hints are disabled.
     const uint64_t now = since_ns ? record_now_ns() : 0;
     const int64_t actual_ns = now > since_ns ? static_cast<int64_t>(now - since_ns) : 0;
-    if (perf_.refresh_due(actual_ns)) {
+    if (perf_.refresh_due(actual_ns) ||
+        (actual_ns && period_ns && g_frame_hint && placement_fd_ >= 0 &&
+         frame_hint_.needs_snapshot(actual_ns))) {
       if (placement_fd_ < 0) {
         apply_placement();
       } else {

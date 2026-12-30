@@ -2168,6 +2168,8 @@ bool is_protected_daemon(const char* path) {
       "sntpd",                "ClarityBoard",        "checkerboard",     "idroid-daemon",
       "idroid-installd",      "idroid-dns",          "idroid-location",  "idroid-cellular",
       "idroid-anisette",      "idroid-nacd",         "cameracaptured",
+      // tvOS core shell, home screen, and system UI daemons.
+      "PineBoard",            "HeadBoard",           "BreadBoard",       "TVSystemUIService",
       // macOS core session, input, display, directory, and sandbox daemons.
       "WindowServer",         "hidd",                "opendirectoryd",   "diskarbitrationd",
       "logind",               "loginwindow",         "coreaudiod",       "iconservicesd",
