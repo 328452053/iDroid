@@ -4747,7 +4747,8 @@ int port_get_attributes(uint32_t name, int32_t flavor, uint64_t info, uint64_t c
         out[0] = p.nsets > 0;  // mps_pset: whether a set contains it, not how many
         out[1] = static_cast<int32_t>(p.seqno);
         out[2] = static_cast<int32_t>(p.mscount); out[3] = ql; out[4] = static_cast<int32_t>(p.count);
-        out[6] = p.srights > 0; out[8] = static_cast<bool>(p.ns_notify); n = 10; break;
+        out[6] = p.srights > 0; out[7] = static_cast<bool>(p.pd_notify);
+        out[8] = static_cast<bool>(p.ns_notify); n = 10; break;
       default: break;
     }
   }

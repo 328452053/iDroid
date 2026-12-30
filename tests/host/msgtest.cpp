@@ -5487,9 +5487,28 @@ int main(int argc, char** argv) {
     np = ipc::port_allocate(1);
     prev = 0;
     id1 = id2 = rescued = 0;
+    int32_t pd_st[10] = {};
+    uint32_t pd_cnt = 10;
     check(p != 0 && np != 0 &&
               ipc::port_insert_right(p, p, 20 /*MAKE_SEND*/) == 0 &&
-              ipc::port_request_notification(p, 69 /*PORT_DESTROYED*/, 0, np, 21, &prev) == 0 &&
+              guest_port_get_attributes(p, 2 /*MACH_PORT_RECEIVE_STATUS*/, pd_st, &pd_cnt) == 0 &&
+              pd_cnt == 10 && pd_st[7] == 0,
+          "mps_pdrequest starts 0 before PORT_DESTROYED request");
+    check(ipc::port_request_notification(p, 69 /*PORT_DESTROYED*/, 0, np, 21, &prev) == 0 &&
+              (pd_cnt = 10, guest_port_get_attributes(p, 2, pd_st, &pd_cnt) == 0) &&
+              pd_cnt == 10 && pd_st[7] == 1,
+          "mps_pdrequest is 1 while PORT_DESTROYED request is armed");
+    check(ipc::port_request_notification(p, 69 /*PORT_DESTROYED*/, 0, 0, 18, &prev) == 0 &&
+              prev != 0 && ipc::port_deallocate(prev) == 0 &&
+              (pd_cnt = 10, guest_port_get_attributes(p, 2, pd_st, &pd_cnt) == 0) &&
+              pd_cnt == 10 && pd_st[7] == 0,
+          "mps_pdrequest returns to 0 after PORT_DESTROYED request is cancelled");
+    uint32_t cancel_id = 0;
+    check(recv_id_and_port(np, &cancel_id, nullptr) && cancel_id == 71 /*SEND_ONCE*/,
+          "mps_pdrequest cancel: deallocating previous send-once delivers SEND_ONCE");
+    check(ipc::port_request_notification(p, 69 /*PORT_DESTROYED*/, 0, np, 21, &prev) == 0 &&
+              (pd_cnt = 10, guest_port_get_attributes(p, 2, pd_st, &pd_cnt) == 0) &&
+              pd_cnt == 10 && pd_st[7] == 1 &&
               ipc::port_request_notification(p, 70 /*NO_SENDERS*/, 0, np, 21, &prev) == 0 &&
               ipc::port_destruct(p, -1, 0) == 0,
           "port_destruct rescue: destroy with srdelta=-1");
@@ -5497,6 +5516,10 @@ int main(int argc, char** argv) {
     got2 = recv_id_and_port(np, &id2, nullptr);
     check(got1 && id1 == 69 && rescued != 0 && got2 && id2 == 70,
           "port_destruct rescue: PORT_DESTROYED precedes NO_SENDERS");
+    check(rescued != 0 &&
+              (pd_cnt = 10, guest_port_get_attributes(rescued, 2, pd_st, &pd_cnt) == 0) &&
+              pd_cnt == 10 && pd_st[7] == 0,
+          "mps_pdrequest is 0 on rescued port after PORT_DESTROYED fires");
     if (rescued) ipc::port_destroy(ipc::current_task(), rescued);
     ipc::port_destroy(ipc::current_task(), np);
 
