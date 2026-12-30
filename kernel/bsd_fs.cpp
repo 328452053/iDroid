@@ -3008,6 +3008,91 @@ int32_t volume_dev(int fd) {
   return volume_dev(host_path);
 }
 
+// chown/lchown/fchown/fchownat ownership rules and set-ID clearing (XNU chown1 / vnode_authattr).
+// An id of -1 (0xffffffff) leaves that field unchanged. Only root may change uid; a non-root
+// owner may keep the existing gid or change it to one of its own groups (egid or supplementary).
+// Passing a uid or gid other than -1 clears S_ISUID and S_ISGID on non-symlinks, matching XNU.
+// The target is pinned with O_PATH and mutated through /proc/self/fd/N under AttrHold so
+// concurrent path replacement, descriptor reuse, or chmod cannot lose updates or retarget writes.
+int chown_fd_or_path(const char* hp, int fd, uint32_t uid, uint32_t gid, bool follow,
+                     bool as_dir = false) {
+  const bool by_fd = hp == nullptr;
+  int held = by_fd
+                 ? hold_file(fd)
+                 : open(hp, O_PATH | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW) |
+                                (as_dir ? O_DIRECTORY : 0));
+  if (held < 0) return by_fd ? d::EBADF_ : d::err(errno);
+  char proc_path[32];
+  path::format_proc_self_fd(proc_path, sizeof proc_path, held);
+  struct stat st;
+  if (fstat(held, &st) != 0) {
+    int e = d::err(errno);
+    close(held);
+    return e;
+  }
+  int err_own = 0;
+  {
+    AttrHold attr_hold(st);
+    if (fstat(held, &st) != 0) {
+      err_own = d::err(errno);
+    } else {
+      const bool is_link = S_ISLNK(st.st_mode);
+      d::apply_guest_mode(st, proc_path, -1, !is_link);
+      const proc::Cred& cr = proc::cred();
+      if (cr.euid != 0 &&
+          (st.st_uid != cr.euid || (uid != 0xffffffffu && uid != st.st_uid) ||
+           (gid != 0xffffffffu && gid != st.st_gid && !proc::in_group(cr, gid, cr.egid)))) {
+        err_own = d::EPERM_;
+      } else if (d::is_read_only_fd(held)) {
+        err_own = d::EROFS_;
+      } else if (!is_link) {
+        err_own = d::set_owner(proc_path, -1, uid == 0xffffffffu ? st.st_uid : uid,
+                               gid == 0xffffffffu ? st.st_gid : gid, true);
+        if (!err_own && (uid != 0xffffffffu || gid != 0xffffffffu) &&
+            (st.st_mode & (S_ISUID | S_ISGID))) {
+          err_own = d::set_guest_mode(
+              proc_path, -1,
+              st.st_mode & 07777u & ~static_cast<uint32_t>(S_ISUID | S_ISGID), true);
+        }
+      }
+    }
+  }
+  close(held);
+  return err_own;
+}
+
+// chmod/fchmod/fchmodat/chmod_extended mode writer coordinated with chown via AttrHold.
+// Keeps d::set_guest_mode lock-free so callers already holding AttrHold (do_setattrlist) do not
+// acquire the stripe recursively.
+int chmod_fd_or_path(const char* hp, int fd, uint32_t mode, bool follow, bool as_dir = false) {
+  const bool by_fd = hp == nullptr;
+  int held = by_fd
+                 ? hold_file(fd)
+                 : open(hp, O_PATH | O_CLOEXEC | (follow ? 0 : O_NOFOLLOW) |
+                                (as_dir ? O_DIRECTORY : 0));
+  if (held < 0) return by_fd ? d::EBADF_ : d::err(errno);
+  if (d::is_read_only_fd(held)) {
+    close(held);
+    return d::EROFS_;
+  }
+  struct stat st;
+  if (fstat(held, &st) != 0) {
+    int e = d::err(errno);
+    close(held);
+    return e;
+  }
+  char proc_path[32];
+  if (!S_ISLNK(st.st_mode)) path::format_proc_self_fd(proc_path, sizeof proc_path, held);
+  int r;
+  {
+    AttrHold attr_hold(st);
+    r = S_ISLNK(st.st_mode) ? d::set_guest_mode(nullptr, held, mode, false)
+                            : d::set_guest_mode(proc_path, -1, mode, true);
+  }
+  close(held);
+  return r;
+}
+
 // fchmod_extended(fd, uid, gid, mode, xsecurity): the owner, the mode and the ACL of a
 // descriptor in one call, as chmod_extended() does for a path. An id of -1 or of kAuthIdNone
 // (libSystem's "no id"), or a mode of -1, leaves it alone, and so does an `acl` of null (a
@@ -3410,19 +3495,18 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       struct stat dst;
       if (as_dir && stat(hp, &dst) == 0 && !S_ISDIR(dst.st_mode)) { *out = Sys::fail(d::ENOTDIR_); return true; }
       if (sandbox::host_path_denied(hp, true)) { *out = Sys::fail(d::EPERM_); return true; }
-      int r = d::set_guest_mode(hp, -1, static_cast<uint32_t>(a[isat ? 2 : 1]), follow);
+      int r = chmod_fd_or_path(hp, -1, static_cast<uint32_t>(a[isat ? 2 : 1]), follow, as_dir);
       *out = r ? Sys::fail(r) : Sys::ok();
       return true;
     }
     case B_fchmod: {
       if (sandbox::fd_denied(static_cast<int>(a[0]), true)) { *out = Sys::fail(d::EPERM_); return true; }
-      int r = d::set_guest_mode(nullptr, static_cast<int>(a[0]), static_cast<uint32_t>(a[1]));
+      int r = chmod_fd_or_path(nullptr, static_cast<int>(a[0]), static_cast<uint32_t>(a[1]), true);
       *out = r ? Sys::fail(r) : Sys::ok();
       return true;
     }
     case B_chown: case B_lchown: case B_fchown: case B_fchownat: {
       // (path|fd, uid, gid) / fchownat(dirfd, path, uid, gid, flag); -1 keeps a value
-      struct stat st;
       if (n == B_fchownat && (static_cast<uint32_t>(a[4]) & ~d::AT_ATTR_FLAGS_)) { *out = Sys::fail(d::EINVAL_); return true; }
       const bool no_links = n == B_fchownat && (a[4] & d::AT_SYMLINK_NOFOLLOW_ANY_);
       int fd = n == B_fchown ? static_cast<int>(a[0]) : -1;
@@ -3444,17 +3528,9 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
         *out = Sys::fail(d::EPERM_);
         return true;
       }
-      int r = fd >= 0 ? fstat(fd, &st) : follow ? stat(hp, &st) : lstat(hp, &st);
-      if (r != 0) { *out = Sys::fail(d::err(errno)); return true; }
-      d::apply_guest_mode(st, fd >= 0 ? nullptr : hp, fd, follow);
       int k = n == B_fchownat ? 2 : 1;
       uint32_t uid = static_cast<uint32_t>(a[k]), gid = static_cast<uint32_t>(a[k + 1]);
-      if (proc::cred().euid != 0 && ((uid != 0xffffffffu && uid != st.st_uid) || st.st_uid != proc::cred().euid)) {
-        *out = Sys::fail(d::EPERM_);
-        return true;
-      }
-      int err_own = d::set_owner(fd >= 0 ? nullptr : hp, fd, uid == 0xffffffffu ? st.st_uid : uid,
-                                 gid == 0xffffffffu ? st.st_gid : gid, follow);
+      int err_own = chown_fd_or_path(fd >= 0 ? nullptr : hp, fd, uid, gid, follow, as_dir);
       *out = err_own ? Sys::fail(err_own) : Sys::ok();
       return true;
     }
