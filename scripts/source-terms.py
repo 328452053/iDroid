@@ -14,8 +14,9 @@ import sys
 
 COMMENT = re.compile(r'^\s*(/\*|\*|//|#|;|--)')
 MARKER = re.compile(r'^\s*(/\*+|\*+(?!/)|//+|#+|;+|--)\s?')
-# A copyright line: the word and a year, a (c) or a "by"; not "copyright notice" in a clause.
-HOLDER = re.compile(r'(?i)^\s*(copyright\s*(\(c\)|©|\d|by\b)|\(c\)\s*\d)')
+# A copyright line starts with Copyright, or a (c) or © followed by a year.
+# Don't count "copyright notice" in a clause.
+HOLDER = re.compile(r'(?i)^\s*(copyright\s*(\(c\)|©|\d|by\b)|(?:\(c\)|©)\s*\d)')
 TERMS = re.compile(r'(?i)permission|redistribution|licen[cs]e')
 
 

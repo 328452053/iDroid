@@ -88,6 +88,13 @@ class Terms(unittest.TestCase):
             "Permission to share this synthetic fixture is granted.",
             "permission to share this synthetic fixture is granted."))
 
+    def test_copyright_symbol_starts_a_notice(self):
+        notice = "© 2024 Fixture Authors"
+        grant = "Permission to share this fixture is granted."
+        for text in (f"// {notice}\n// {grant}\n", f"/* {notice}\n * {grant}\n */\n"):
+            with self.subTest(text=text):
+                self.assertEqual(source_terms.terms(text), (f"{notice}\n{grant}", grant.lower()))
+
     def test_later_copyright_clause_keeps_c_symbol_notice(self):
         text = (
             "/* (C) 2024 Fixture Authors\n"
