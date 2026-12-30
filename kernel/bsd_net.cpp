@@ -285,6 +285,10 @@ struct SocketMeta {
   std::atomic<int32_t> buf_size[2]{};
   // SO_SNDLOWAT, SO_RCVLOWAT as XNU keeps them (0: never set; socket_lowat).
   std::atomic<int32_t> lowat[2]{};
+  // TCP_CONNECTIONTIMEOUT in seconds as the guest set it (0: the default; connection_timeout).
+  std::atomic<int32_t> connection_timeout{0};
+  // The host's TCP_SYNCNT from before the first such limit (0: none was set).
+  std::atomic<int32_t> host_syn_retries{0};
   // Allocated only for ICMPv4/ICMPv6 sockets; guarded by g_meta_lock (also held across fork).
   std::unique_ptr<IcmpState> icmp;
 };
@@ -4001,6 +4005,45 @@ Sys socket_lowat(int fd, const uint64_t* a, bool get, int which) {
   return Sys::ok();
 }
 
+// TCP_CONNECTIONTIMEOUT: the seconds a connect may go unanswered before it fails (ETIMEDOUT),
+// 0 for the system's own limit. XNU keeps it apart from the limits of a made connection
+// (tcp_usrreq.c, t_keepinit); Network.framework sets an app's connectionTimeout with it.
+// Linux can only limit the SYNs it sends again (TCP_SYNCNT): the first after 1 second, each
+// next one after twice the time, at most 120 s. Take the first count whose time is not below the
+// guest's: 3, 7, 15, 31, 63, 127, 247... seconds (up to 4 more from Linux 6.5 on, which sends
+// some more at first). Linux allows 127 at most, so a limit above 14,647 seconds (four hours)
+// ends there. TCP_USER_TIMEOUT is exact, but goes on to limit the made connection.
+Sys connection_timeout(int fd, const uint64_t* a, bool get) {
+  constexpr int32_t kMax = UINT32_MAX / 1000;  // XNU keeps it in milliseconds
+  constexpr int kMaxRetries = 127;             // MAX_TCP_SYNCNT
+  int32_t value = 0;
+  if (get) {
+    if (auto m = socket_meta(fd, false)) value = m->connection_timeout.load(std::memory_order_relaxed);
+    return option_result(a, value);
+  }
+  if (a[4] < sizeof value) return Sys::fail(d::EINVAL_);
+  if (!copy_in(&value, a[3], sizeof value)) return Sys::fail(d::EFAULT_);
+  if (value < 0 || value > kMax) return Sys::fail(d::EINVAL_);
+  int retries = 1;
+  for (int limit = 3, wait = 2; limit < value && retries < kMaxRetries; ++retries) {
+    wait = std::min(2 * wait, 120);
+    limit += wait;
+  }
+  auto m = socket_meta(fd, true);
+  int host = m ? m->host_syn_retries.load(std::memory_order_relaxed) : 0;
+  if (!value) {
+    if (!host) return Sys::ok();  // never limited: the host's own count is still there
+    retries = host;
+  } else if (m && !host) {
+    socklen_t size = sizeof host;
+    if (getsockopt(fd, IPPROTO_TCP, TCP_SYNCNT, &host, &size)) return Sys::fail(d::err(errno));
+    m->host_syn_retries.store(host, std::memory_order_relaxed);
+  }
+  if (setsockopt(fd, IPPROTO_TCP, TCP_SYNCNT, &retries, sizeof retries)) return Sys::fail(d::err(errno));
+  if (m && socket_meta(fd, false) == m) m->connection_timeout.store(value, std::memory_order_relaxed);
+  return Sys::ok();
+}
+
 // Network.framework asks for both Darwin TCP_CONNECTION_INFO and TCP_INFO. They
 // describe the same connection, but even their first four bytes differ. Layouts:
 // XNU bsd/netinet/{tcp.h,tcp_private.h} (Darwin 27). Leave unavailable counters
@@ -4591,11 +4634,12 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
       case 0x10: opt = TCP_KEEPIDLE; break;  // TCP_KEEPALIVE: idle seconds before probes
       case 0x101: opt = TCP_KEEPINTVL; break;
       case 0x102: opt = TCP_KEEPCNT; break;
-      case 0x106: case 0x200: case 0x201: {
+      case 0x20: case 0x106: case 0x200: case 0x201: {
         int type;
         socklen_t size = sizeof type;
         if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size)) return Sys::fail(d::err(errno));
         if (type != SOCK_STREAM) return Sys::fail(d::EINVAL_);
+        if (opt == 0x20) return connection_timeout(fd, a, get);
         if (opt != 0x201) {
           if (!get) return Sys::fail(d::ENOPROTOOPT_);
           return tcp_info_option(fd, a, opt == 0x106);
@@ -4612,9 +4656,9 @@ Sys socket_option(int fd, const uint64_t* a, bool get) {
         if (getsockopt(fd, level, TCP_NOTSENT_LOWAT, &value, &size)) return Sys::fail(d::err(errno));
         return option_result(a, value);
       }
-      // TCP_NOPUSH, TCP_NOOPT, TCP_CONNECTIONTIMEOUT, TCP_RXT_CONNDROPTIME, TCP_KEEPALIVE_OFFLOAD,
+      // TCP_NOPUSH, TCP_NOOPT, TCP_RXT_CONNDROPTIME, TCP_KEEPALIVE_OFFLOAD,
       // TCP_RXT_FINDROP, TCP_SENDMOREACKS, TCP_ENABLE_ECN, TCP_FASTOPEN, TCP_NOTSENT_LOWAT extras
-      case 4: case 8: case 0x20: case 0x80: case 0x81: case 0x100:
+      case 4: case 8: case 0x80: case 0x81: case 0x100:
       case 0x103: case 0x104: case 0x105: case 0x108: case 0x202: case 0x203:
         if (!get) return Sys::ok();
         policy = true;
