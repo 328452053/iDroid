@@ -8,11 +8,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.PowerManager;
+import android.text.TextUtils;
+import java.io.BufferedReader;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
 import java.nio.file.attribute.FileTime;
 import java.text.SimpleDateFormat;
@@ -24,8 +27,8 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * The logs, for a problem's report: one ZIP archive, shared with what the user picks (the
- * settings' "share the logs", SettingsActivity), through LogProvider. In it: this device and
- * app (SettingsActivity.device), what files/ holds, ikernel's log and those of the GPU's host
+ * settings' "share the logs", SupportPage), through LogProvider. In it: this device and
+ * app (device), what files/ holds, ikernel's log and those of the GPU's host
  * and the firmware's preparation, the debugging files beside them, this app's logcat and iOS's
  * crash reports. A log is its last LOG_TAIL bytes: ikernel's grows for as long as iOS runs.
  */
@@ -47,7 +50,7 @@ final class LogShare {
         return archive(LogProvider.dir(c), out -> {
             Device guest = Device.current(c);
             File home = guest.home(c);
-            text(out, "device.txt", "Collected " + new Date() + "\n\n" + SettingsActivity.device(c)
+            text(out, "device.txt", "Collected " + new Date() + "\n\n" + device(c)
                     + ThermalSnapshot.describe(new File("/sys"), thermalStatus(c)) + "\n"
                     + "- Saved IPv4 default route: " + NetworkSummary.ipv4(new File(home, "network-v4"))
                     + "\n- GPU driver: " + Gpu.driverSummary(c, home)
@@ -59,6 +62,35 @@ final class LogShare {
             logcat(out);
             for (String d : CRASH_DIRS) crashReports(out, new File(home, d));
         });
+    }
+
+    /** This device and app, as a Markdown list: the logs' device.txt. */
+    private static String device(Context c) {
+        StringBuilder s = new StringBuilder();
+        s.append("- iDroid: ").append(UpdateCheck.currentVersion(c)).append('\n');
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(c.getAssets().open("revision.txt"), "UTF-8"))) {
+            String revision = in.readLine();
+            if (!TextUtils.isEmpty(revision)) s.append("- APK source revision: ").append(revision).append('\n');
+        } catch (IOException ignored) {
+            // Source archives can be built without Git history.
+        }
+        s.append("- Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL)
+                .append(" (").append(Build.DEVICE).append(")\n");
+        if (Build.VERSION.SDK_INT >= 31) s.append("- SoC: ").append(Build.SOC_MANUFACTURER).append(' ').append(Build.SOC_MODEL).append('\n');
+        else s.append("- Hardware: ").append(Build.HARDWARE).append('\n');
+        s.append("- Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+        s.append("- ROM: ").append(Build.DISPLAY).append('\n');
+        s.append("- Kernel: ").append(Setup.kernelRelease()).append('\n');
+        s.append("- Memory: ").append(Setup.bytes(Setup.totalMemory(c))).append('\n');
+        Setup.CpuCheck cpu = Setup.checkCpu();
+        String missing = cpu.missingRequired;
+        s.append("- CPU: ").append(missing == null ? "ok" : missing.isEmpty() ? "not arm64" : "missing " + missing)
+                .append(cpu.emulated == null ? "" : ", in software: " + cpu.emulated).append('\n');
+        s.append("- Setup: ").append(Setup.needed(c) ? "not done" : "done")
+                .append(", firmware ").append(Kernel.hasFirmware(c) ? "installed" : "not installed").append('\n');
+        if (Build.VERSION.SDK_INT >= 31)
+            s.append("- Child process limit: ").append(Setup.phantomSummary(c)).append('\n');
+        return s.toString();
     }
 
     private static int thermalStatus(Context c) {
@@ -76,7 +108,7 @@ final class LogShare {
     // A small, editable alternative to an archive. No logcat, crash reports or file listing.
     static String excerpt(Context c) {
         File home = Kernel.home(c);
-        StringBuilder text = new StringBuilder(SettingsActivity.device(c));
+        StringBuilder text = new StringBuilder(device(c));
         appendExcerpt(text, new File(home, "gpu-probe.log"), 8192);
         appendExcerpt(text, new File(home, "ikernel.log"), 24576);
         return text.toString();

@@ -103,13 +103,7 @@
             android:label="@string/settings_title"
             android:theme="@style/Theme.Idroid"
             android:taskAffinity="dev.idroid.panel.settings"
-            android:screenOrientation="portrait" />
-        <activity
-            android:name=".DisplayActivity"
-            android:exported="false"
-            android:label="@string/settings_cat_display"
-            android:theme="@style/Theme.Idroid"
-            android:taskAffinity="dev.idroid.panel.settings"
+            android:windowSoftInputMode="adjustResize"
             android:screenOrientation="portrait" />
         <activity
             android:name=".SetupActivity"

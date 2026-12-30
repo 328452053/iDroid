@@ -32,7 +32,7 @@ import java.util.Locale;
  * New versions of the app: the project's latest release on GitHub (drafts and pre-releases
  * are not "latest"), compared with this one's version name. At a start (onLaunch) a newer one
  * is offered in a dialog, unless the user put it off (a day) or skipped it; the settings'
- * check (SettingsActivity) offers it always. The download is the release's APK, in the
+ * check (AboutPage) offers it always. The download is the release's APK, in the
  * browser: Android installs it over this one (same signing key).
  *
  * With beta builds on (the settings' switch), the pre-release "beta" is asked as well: the
@@ -46,6 +46,7 @@ import java.util.Locale;
  */
 final class UpdateCheck {
     static final String REPO = UpdateSite.REPO;
+    static final String SITE = "https://idroid.run", SOURCE = "https://github.com/" + REPO;
     // Gone to where the site's answer is not read: with a count of answers to an address.
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/";
     static final String BETA_TAG = UpdateSite.BETA_TAG;  // the pre-release apk.yml keeps at the latest beta build

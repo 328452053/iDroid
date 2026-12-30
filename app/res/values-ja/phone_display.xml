@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="phone_display">ディスプレイ</string>
-    <string name="display_next_boot">次回の iPhone 起動時に適用されます。</string>
     <string name="phone_zoom">画面サイズ</string>
     <string name="phone_quality">描画品質</string>
     <string name="phone_pixel_perfect">ピクセル等倍表示</string>

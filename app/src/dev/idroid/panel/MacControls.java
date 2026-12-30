@@ -230,7 +230,7 @@ final class MacControls extends FrameLayout {
         trackpadBtn.setLayoutParams(tpLp);
         trackpadBtn.setOnClickListener(v -> toggleTrackpadMode());
         if (context instanceof Activity) trackpadBtn.setOnLongClickListener(v -> {
-            MacTouchMode.choose(new Ui((Activity) context), panelPrefs);
+            MacTouchMode.choose((Activity) context, panelPrefs);
             return true;
         });
         bar.addView(trackpadBtn);

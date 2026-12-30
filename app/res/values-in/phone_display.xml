@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <resources>
     <string name="phone_display">Layar</string>
-    <string name="display_next_boot">Berlaku saat iPhone dimulai lagi.</string>
     <string name="phone_zoom">Ukuran antarmuka</string>
     <string name="phone_quality">Kualitas rendering</string>
     <string name="phone_immersive">Imersif</string>
@@ -20,7 +19,6 @@
     <string name="settings_dynamic_island_off">Nonaktif</string>
     <string name="settings_dynamic_island_activities">Dengan Aktivitas Langsung</string>
     <string name="settings_dynamic_island_always">Selalu</string>
-    <string name="settings_dynamic_island_detail">iOS menampilkan Dynamic Island-nya sendiri di posisi notch iPhone 14, dengan ukuran menyesuaikan antarmuka. Dengan Aktivitas Langsung, Dynamic Island hanya muncul saat ada aktivitas berjalan; Selalu juga menampilkan bentuk pilnya saat tidak ada aktivitas, seperti di iPhone. Berlaku saat iPhone dimulai lagi.</string>
     <string name="settings_lock_screen">Layar Terkunci</string>
     <string name="settings_lock_screen_detail">Mengunci iOS saat Anda keluar dari iDroid atau layar Android mati, lalu menampilkan Layar Terkunci iOS saat kembali (geser ke atas untuk membuka). Sistem tamu tidak memiliki kode sandi, jadi fitur ini bukan pengaman; perlindungan tetap bergantung pada kunci layar Android.</string>
 </resources>

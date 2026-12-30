@@ -44,7 +44,7 @@ final class WindowBrightness {
         set(a.getWindow(), followsSystem(p) ? -1 : p.getInt(KEY, 50));
     }
 
-    // The same choice for a page that draws its own switch and slider (DisplayActivity).
+    // The same choice for a page that draws its own switch and slider (DisplayPage).
 
     static boolean follows(Activity a) {
         return followsSystem(prefs(a));

@@ -13,6 +13,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -135,7 +136,7 @@ private val typefaces = HashMap<Int, Typeface>()
  * Android 10 on the typeface says its weight itself: by it the system picks, or makes, a bold for
  * those others too, which Compose asks of the font it was given alone.
  */
-private class Fonts(c: Context) {
+internal class Fonts(c: Context) {
     private val regular = family(c, FontWeight.Normal)
     private val semibold = family(c, FontWeight.SemiBold)
     private val bold = family(c, FontWeight.Bold)
@@ -161,7 +162,7 @@ private class Fonts(c: Context) {
     }
 }
 
-private val LocalFonts = staticCompositionLocalOf<Fonts> { error("no IdroidTheme") }
+internal val LocalFonts = staticCompositionLocalOf<Fonts> { error("no IdroidTheme") }
 
 private fun style(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, spacing: Double = 0.0) = TextStyle(
     fontWeight = weight,
@@ -193,9 +194,11 @@ fun Text(
     color: Color = LocalPalette.current.ink,
     align: TextAlign = TextAlign.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
+    shrink: Boolean = false,
 ) = BasicText(
     text, modifier, style.merge(fontFamily = LocalFonts.current.of(style.fontWeight), textAlign = align), color = { color },
     maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+    autoSize = if (shrink) TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = style.fontSize) else null,
 )
 
 /** [Text] with its `<b>` kept: words from [Context.getText]. */

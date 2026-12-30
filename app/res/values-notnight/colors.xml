@@ -19,9 +19,6 @@
 
     <color name="dialog_input_fill">#FFF2F2F4</color>
 
-    <color name="segment_track">#FFF2F2F4</color>
-    <color name="segment_selected">#FFFFFFFF</color>
-
     <color name="quick_ripple">#1F000000</color>
     <color name="quick_tile_top">#F2FFFFFF</color>
     <color name="quick_tile_bottom">#E6E3E8EF</color>

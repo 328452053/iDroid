@@ -96,10 +96,14 @@ final class ThemePrefs {
     }
 
     static boolean isDark(Context context) {
-        int night = context.getResources().getConfiguration().uiMode
+        return isDark(context, mode(context));
+    }
+
+    /** The system's own light or dark is the application's: an activity's is what {@link #wrap} made it. */
+    static boolean isDark(Context context, int mode) {
+        if (mode != SYSTEM) return mode == DARK;
+        int night = context.getApplicationContext().getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK;
-        if (mode(context) == LIGHT) return false;
-        if (mode(context) == DARK) return true;
         return night == Configuration.UI_MODE_NIGHT_YES;
     }
 
