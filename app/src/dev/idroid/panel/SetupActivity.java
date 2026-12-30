@@ -62,7 +62,7 @@ public final class SetupActivity extends Activity {
     private ProgressBar progress;
     private TextView progressText, progressDetail;
     private String firmwareShape;
-    private boolean shownCleaning, shownStaging;
+    private boolean shownCleaning, shownStaging, shownDeleting;
     /** A device chosen on the welcome step is being made the app's (Kernel.switchTo takes a moment). */
     private boolean switching;
     /** 向导页同样使用粘性全屏；null 仅在 attach 前。 */
@@ -195,7 +195,9 @@ public final class SetupActivity extends Activity {
         public void run() {
             if (shownCleaning != DownloadService.cleaning()
                     || (!shownCleaning && DownloadService.running() && step != Step.FIRMWARE)
-                    || (!shownCleaning && step == Step.DEVICE && shownStaging != hasStaging())) {
+                    || (!shownCleaning && step == Step.DEVICE && shownStaging != hasStaging())
+                    // A system's deletion ended: there may be room now.
+                    || (shownDeleting != SettingsActivity.deleting && (step == Step.DEVICE || step == Step.FIRMWARE))) {
                 render();
             } else if (step == Step.FIRMWARE && !shownCleaning) {
                 if (!firmwareShape().equals(firmwareShape)) render();
@@ -223,6 +225,7 @@ public final class SetupActivity extends Activity {
         progress = null;
         // 解包已经占用空间，返回向导时直接显示进度，不再要求第二份安装空间。
         shownCleaning = DownloadService.cleaning();
+        shownDeleting = SettingsActivity.deleting;
         if (DownloadService.running() && !shownCleaning) step = Step.FIRMWARE;
         // No firmware is fetched for a device iOS would not start on: a guide opened at the
         // firmware's step (Settings, after a system is deleted) has the GPU answer first,
