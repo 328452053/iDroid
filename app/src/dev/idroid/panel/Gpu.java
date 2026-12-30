@@ -802,7 +802,7 @@ final class Gpu {
     private static boolean listens(Process p, File log, long from, String socket)
             throws InterruptedException {
         String ready = "gpu-host: listening on " + socket + "\n";
-        return BootWait.await(p, 15, () -> says(log, from, ready));
+        return BootWait.await(p, 15, BootWait.logMarker(log, from, ready));
     }
 
     /**
