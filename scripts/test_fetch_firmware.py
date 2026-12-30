@@ -7,12 +7,47 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+import warnings
+import zipfile
 import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location("fetch_firmware", ROOT / "docker/fetch-firmware.py")
 fetch_firmware = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(fetch_firmware)
+
+
+class ZipPlanTest(unittest.TestCase):
+    @staticmethod
+    def plan(*entries):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive, warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
+            for name, data in entries:
+                archive.writestr(name, data)
+        raw = buf.getvalue()
+
+        def read_range(url, start, end=None, tail=None):
+            return raw[-tail:] if tail is not None else raw[start:end + 1]
+
+        with patch.object(fetch_firmware, "http_range", read_range):
+            return fetch_firmware.parse_zip_plan("https://example.invalid/archive.ipsw", {"one": 2, "two": 1})
+
+    def test_duplicate_cannot_stand_in_for_missing_member(self):
+        with self.assertRaisesRegex(RuntimeError, "duplicate member one"):
+            self.plan(("one", b"ab"), ("one", b"cd"))
+
+    def test_duplicate_after_all_expected_members(self):
+        with self.assertRaisesRegex(RuntimeError, "duplicate member one"):
+            self.plan(("one", b"ab"), ("two", b"x"), ("one", b"cd"))
+
+    def test_missing_member(self):
+        with self.assertRaisesRegex(RuntimeError, "missing expected members: .*two"):
+            self.plan(("one", b"ab"))
+
+    def test_unrequested_duplicates_are_ignored(self):
+        plan = self.plan(("one", b"ab"), ("other", b"y"), ("two", b"x"), ("other", b"z"))
+        self.assertEqual([m["name"] for m in plan], ["two", "one"])
 
 
 class ShortBodyResponse:
