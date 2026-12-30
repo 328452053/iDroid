@@ -11,6 +11,8 @@
 
 struct stat;
 
+namespace idroid::darwin { extern bool g_macos_ssv; }
+
 namespace idroid::path {
 
 inline constexpr size_t kMax = 4096;
@@ -100,6 +102,19 @@ inline void format_shm_mem(char* dst, size_t cap, const char* shm, int id) {
 // True when a guest path carries Darwin's "/.nofollow/" prefix (XNU CN_NOFOLLOW_ANY).
 inline bool has_nofollow_prefix(const char* guest) {
   return guest && strncmp(guest, "/.nofollow/", 11) == 0;
+}
+
+// The firmlink of a Mac (/Users, /usr/local) a guest path is or is below, or nullptr.
+const char* firmlink_root(const char* guest);
+// A firmlink by its name on the Data volume (/System/Volumes/Data/Users). tools/fwprep lays a
+// link there to the same path outside it (macFirmlinkRoots): no link to the guest but the
+// folder itself, which every lookup passes through, its last component's included.
+inline constexpr char kMacData[] = "/System/Volumes/Data";
+inline bool is_data_firmlink(const char* guest) {
+  constexpr size_t n = sizeof kMacData - 1;
+  if (!darwin::g_macos_ssv || strncmp(guest, kMacData, n) != 0) return false;
+  const char* root = firmlink_root(guest + n);
+  return root && !strcmp(root, guest + n);
 }
 
 void set_root(const char* host_root);

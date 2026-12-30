@@ -1149,7 +1149,7 @@ func repairMacAssetsV2PermissionsAndUAF(root string) error {
 	return nil
 }
 
-// macFirmlinkRoots mirrors kernel/bsd_fs.cpp's firmlink_mount() list so every
+// macFirmlinkRoots mirrors kernel/path.cpp's firmlink_root() list so every
 // firmlinked path reported via F_GETPATH_NOFIRMLINK (/System/Volumes/Data/...)
 // resolves back to the same underlying inode on both fresh and upgraded roots.
 var macFirmlinkRoots = []string{
