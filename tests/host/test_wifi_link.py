@@ -123,6 +123,7 @@ STUBS.update({
     "android.net.ConnectivityManager": """
         public Network active;
         public NetworkCallback callback;
+        public boolean rejectRegistration;
         public Runnable duringRegister, duringSeed;
         public final java.util.Set<NetworkCallback> registered =
                 java.util.Collections.synchronizedSet(new java.util.HashSet<>());
@@ -135,6 +136,7 @@ STUBS.update({
             public void onLost(Network n) {}
         }
         public void registerNetworkCallback(NetworkRequest r, NetworkCallback c) {
+            if (rejectRegistration) throw new RuntimeException("too many callbacks");
             registered.add(c);
             callback = c;
             Runnable hook = duringRegister; duringRegister = null;
@@ -696,6 +698,28 @@ public class WifiReplay {
             WifiLink.stop();
             seedDuringAvailable();
             WifiLink.stop();
+            // A failed seed must not prevent later callbacks from reaching the guest.
+            app.cm.duringSeed = () -> { throw new RuntimeException("network changed"); };
+            WifiLink.start(app);
+            LocalSocket unseeded = snapshot(false);
+            app.cm.callback.onAvailable(wifi);
+            report(unseeded, true);
+            WifiLink.stop();
+            // A full callback quota still allows a snapshot and scan broadcasts.
+            app.cm.rejectRegistration = true;
+            WifiLink.start(app);
+            LocalSocket fallback = snapshot(true);
+            app.wm.level = -55;
+            app.receiver.onReceive(app, new Intent());
+            scanPacket(fallback, 1);
+            app.cm.active = null;
+            app.receiver.onReceive(app, null);
+            report(fallback, false);
+            app.cm.active = wifi;
+            app.receiver.onReceive(app, null);
+            report(fallback, true);
+            WifiLink.stop();
+            app.cm.rejectRegistration = false;
             restartDuringRegistration();
         } finally {
             WifiLink.stop();

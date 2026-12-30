@@ -172,36 +172,32 @@ final class WifiLink {
             ConnectivityManager.NetworkCallback cb = createNetworkCallback(cm);
             try {
                 cm.registerNetworkCallback(req, cb);
+            } catch (RuntimeException unavailable) {
+                // The per-UID callback quota can be full. Broadcasts and snapshots still work.
+                cb = null;
+            }
+            if (cb != null) {
                 synchronized (lock) {
                     cancelled = !started;
                     if (!cancelled) networkCallback = cb;
                 }
                 if (cancelled) {
-                    cm.unregisterNetworkCallback(cb);
+                    try {
+                        cm.unregisterNetworkCallback(cb);
+                    } catch (SecurityException ignored) {
+                    }
                     return;
                 }
-            } catch (SecurityException ignored) {
-            }
-
-            // Seed initial snapshot from the current active network if it is non-VPN Wi-Fi.
-            try {
-                Network cur = cm.getActiveNetwork();
-                if (cur != null) {
-                    NetworkCapabilities caps = cm.getNetworkCapabilities(cur);
-                    if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
-                        LinkProperties props = cm.getLinkProperties(cur);
-                        synchronized (lock) {
-                            if (started && !observedDuringSeed.contains(cur)) {
-                                NetEntry e = new NetEntry();
-                                e.caps = caps;
-                                e.props = props;
-                                wifiNetworks.put(cur, e);
-                            }
-                        }
+                try {
+                    Network cur = cm.getActiveNetwork();
+                    NetEntry seed = activeWifi(cm, cur);
+                    synchronized (lock) {
+                        if (seed != null && started && !observedDuringSeed.contains(cur))
+                            wifiNetworks.put(cur, seed);
                     }
+                } catch (RuntimeException unavailable) {
+                    // The callback can still supply the initial state.
                 }
-            } catch (SecurityException ignored) {
             }
         }
 
@@ -423,6 +419,17 @@ final class WifiLink {
         publish();
     }
 
+    private static NetEntry activeWifi(ConnectivityManager cm, Network network) {
+        if (network == null) return null;
+        NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+        if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) return null;
+        NetEntry entry = new NetEntry();
+        entry.caps = caps;
+        entry.props = cm.getLinkProperties(network);
+        return entry;
+    }
+
     private NetEntry selectActiveWifiLocked(Network active) {
         if (wifiNetworks.isEmpty()) return null;
         if (active != null) {
@@ -500,9 +507,11 @@ final class WifiLink {
         // A refresh and a network callback can finish in reverse order.
         // Never hold the state lock while querying the Android services.
         final int seq;
+        final boolean snapshotOnly;
         synchronized (lock) {
             if (!started) return;
             seq = ++reportSeq;
+            snapshotOnly = networkCallback == null && observedDuringSeed == null;
         }
         ConnectivityManager cm = app.getSystemService(ConnectivityManager.class);
         WifiManager wm = app.getSystemService(WifiManager.class);
@@ -514,17 +523,20 @@ final class WifiLink {
             }
         }
         Network active = null;
+        NetEntry snapshot = null;
         if (cm != null) {
             try {
                 active = cm.getActiveNetwork();
-            } catch (SecurityException ignored) {
+                // Without onLost, never cache a network across broadcasts.
+                if (snapshotOnly) snapshot = activeWifi(cm, active);
+            } catch (RuntimeException unavailable) {
             }
         }
         NetworkCapabilities caps = null;
         LinkProperties props = null;
         synchronized (lock) {
             if (!started) return;
-            NetEntry chosen = selectActiveWifiLocked(active);
+            NetEntry chosen = snapshotOnly ? snapshot : selectActiveWifiLocked(active);
             if (chosen != null) {
                 caps = chosen.caps;
                 props = chosen.props;
