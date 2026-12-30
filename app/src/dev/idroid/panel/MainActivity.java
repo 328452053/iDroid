@@ -528,6 +528,11 @@ public class MainActivity extends Activity {
             content = withMacControls(panel);
             macControls.reloadPrefs();
             macControls.updateHardwareKeyboard(getResources().getConfiguration());
+            // With nothing focused after a touch, Android takes the next Return, Space, Tab or
+            // arrow for itself, to focus the key bar's handle: macOS never gets that key.
+            panel.setFocusableInTouchMode(true);
+            panel.setDefaultFocusHighlightEnabled(false);
+            panel.requestFocus();
         } else {
             // Physical keys must reach dispatchKeyEvent before an Android IME.
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);

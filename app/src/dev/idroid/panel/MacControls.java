@@ -474,6 +474,7 @@ final class MacControls extends FrameLayout {
             inputSink.clearFocus();
             inputSink.setFocusable(false);
             inputSink.setFocusableInTouchMode(false);
+            getRootView().requestFocus();  // the panel's again (MainActivity.onCreate)
             scheduleBlackout();
         }
         if (onBarChange != null) onBarChange.run();
