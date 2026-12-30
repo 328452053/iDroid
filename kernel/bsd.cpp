@@ -363,8 +363,12 @@ Sys open_camera(int flags, uint8_t stream) {
 }
 
 Sys open_camera_zoom(int flags) {
+  // The system Camera itself, not any executable whose path ends the same way: an app can
+  // create a directory of that shape inside a bundle it can write and reach the zoom stream
+  // from there. An installed app's bundle lives under
+  // /private/var/containers/Bundle/Application/<UUID>/, so the system path is the whole check.
   bool allowed = !strcmp(g_exe_path, "/usr/libexec/cameracaptured") ||
-                 std::string_view(g_exe_path).ends_with("/Camera.app/Camera");
+                 !strcmp(g_exe_path, "/Applications/Camera.app/Camera");
   if (!allowed || (flags & O_ACCMODE) == O_RDONLY) return Sys::fail(d::EACCES_);
   return open_bridge(flags, "camera.sock", 10);
 }
