@@ -72,6 +72,7 @@ struct alignas(64) SysCacheSlot {
   uint16_t tlen{0};
   uint32_t gen{0};
   uint64_t hash{0};
+  uint64_t dir_ino{0};
   char key[256];
   char target[256];
 };
@@ -123,7 +124,7 @@ bool is_cacheable_system_path(const char* guest, size_t len) {
 }
 
 bool sys_cache_lookup(const char* key, size_t klen, uint64_t h, uint32_t gen, uint8_t* kind_out,
-                      char* target_out, size_t* tlen_out) {
+                      char* target_out, size_t* tlen_out, uint64_t* dir_ino = nullptr) {
   SysCacheSlot& slot = g_sys_cache[h & (kSysCacheSlots - 1)];
   if (slot.busy.test_and_set(std::memory_order_acquire)) return false;
   bool hit = false;
@@ -131,8 +132,9 @@ bool sys_cache_lookup(const char* key, size_t klen, uint64_t h, uint32_t gen, ui
       memcmp(slot.key, key, klen) == 0) {
     if (slot.kind == 1 || slot.kind == 3) {
       *kind_out = slot.kind;
+      if (dir_ino && slot.kind == 1) *dir_ino = slot.dir_ino;
       hit = true;
-    } else if (slot.kind == 2 && slot.tlen < 256) {
+    } else if (slot.kind == 2 && target_out && slot.tlen < 256) {
       *kind_out = 2;
       if (tlen_out) *tlen_out = slot.tlen;
       memcpy(target_out, slot.target, slot.tlen + 1);
@@ -144,7 +146,7 @@ bool sys_cache_lookup(const char* key, size_t klen, uint64_t h, uint32_t gen, ui
 }
 
 void sys_cache_insert(const char* key, size_t klen, uint64_t h, uint32_t gen, uint8_t kind,
-                      const char* target, size_t tlen) {
+                      const char* target, size_t tlen, uint64_t dir_ino = 0) {
   if (klen >= 256 || (kind == 2 && tlen >= 256)) return;
   SysCacheSlot& slot = g_sys_cache[h & (kSysCacheSlots - 1)];
   if (slot.busy.test_and_set(std::memory_order_acquire)) return;
@@ -153,6 +155,7 @@ void sys_cache_insert(const char* key, size_t klen, uint64_t h, uint32_t gen, ui
   slot.hash = h;
   slot.klen = static_cast<uint16_t>(klen);
   slot.kind = kind;
+  slot.dir_ino = dir_ino;
   memcpy(slot.key, key, klen + 1);
   if (kind == 2) {
     slot.tlen = static_cast<uint16_t>(tlen);
@@ -165,6 +168,16 @@ void sys_cache_insert(const char* key, size_t klen, uint64_t h, uint32_t gen, ui
 }
 
 }  // namespace
+
+uint64_t cached_sealed_directory_inode(const char* guest) {
+  if (!darwin::g_macos_ssv) return 0;
+  const size_t len = strlen(guest);
+  if (!is_cacheable_system_path(guest, len)) return 0;
+  uint8_t kind;
+  uint64_t ino = 0;
+  sys_cache_lookup(guest, len, fnv1a(guest, len), current_sys_cache_gen(), &kind, nullptr, nullptr, &ino);
+  return ino;
+}
 
 void set_root(const char* r_in) {
   // Absolute: host paths read back from /proc/self/fd are matched against it.
@@ -466,7 +479,8 @@ static int resolve_impl(const char* guest, bool follow_last, char* host_out, cha
       continue;
     }
     if (!S_ISLNK(st.st_mode)) {
-      if (cacheable && S_ISDIR(st.st_mode)) sys_cache_insert(out, olen, ch, cgen, 1, nullptr, 0);
+      if (cacheable && S_ISDIR(st.st_mode))
+        sys_cache_insert(out, olen, ch, cgen, 1, nullptr, 0, st.st_ino);
       if (last && follow_last && st_out && have_st) {
         *st_out = st;
         *have_st = true;

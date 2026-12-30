@@ -998,11 +998,21 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
   struct stat st;
   const char* name = strrchr(guest_path, '/');
   name = name && name[1] ? name + 1 : guest_path;
+  // realpath asks for NAME, DEVID, OBJTYPE and OBJID on successive prefixes.
+  // The walker already knows the type and inode of sealed directory components.
+  // Keep mount selection, inode recording and attribute packing on the usual path.
+  const bool identity_only = !bulk && fd < 0 && !dir_only && options == kFsoptNoFollow &&
+                             common == 0x2b && !(vol | dir | file | fork);
+  const uint64_t ino = identity_only ? path::cached_sealed_directory_inode(guest_path) : 0;
   // A descriptor (including a document ID pin) takes precedence over the path walk.
   int r = 0;
   if (fd >= 0) r = fstat(fd, &st);
   else if (lookup && lookup->have_st) st = lookup->st;
-  else r = nofollow ? lstat(host_path, &st) : stat(host_path, &st);
+  else if (ino) {
+    st = {};
+    st.st_mode = S_IFDIR;
+    st.st_ino = ino;
+  } else r = nofollow ? lstat(host_path, &st) : stat(host_path, &st);
   if (r != 0) return Sys::fail(d::err(errno));
   if (dir_only && !S_ISDIR(st.st_mode)) return Sys::fail(d::ENOTDIR_);
   bool need_owner = (common & (0x8000u | 0x10000u)) != 0;
