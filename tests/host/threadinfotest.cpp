@@ -119,6 +119,7 @@ uint32_t io_main_port() { return 0; }
 static constexpr uint32_t kTestCalendarName = 0x7703;
 uint32_t calendar_clock_port() { return kTestCalendarName; }
 int host_special_set(int, uint32_t) { return 0; }
+int host_request_notification(int, uint32_t, uint32_t) { return 0; }
 int special_port_get(int, int, uint32_t*) { return 4; }
 int special_port_set(int, int, uint32_t) { return 0; }
 uint32_t semaphore_create(int32_t) { return 0; }

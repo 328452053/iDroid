@@ -2209,8 +2209,10 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
                                                  arg<uint32_t>(rq, 0), arg<int32_t>(rq, 4), info, cnt));
       return 0;
     }
-    case gen::MIG_host_request_notification:  // calendar changes: never sent here
-      n = r.simple(KERN_SUCCESS);
+    case gen::MIG_host_request_notification:  // calendar changes (kernel/calendar.h)
+      if (rq.nports != 1 || rq.data_size < 4) n = r.simple(-304 /*MIG_BAD_ARGUMENTS*/);
+      else if (kind != Kobj::kHost && kind != Kobj::kHostPriv) n = r.simple(KERN_INVALID_ARGUMENT);
+      else n = r.simple(ipc::host_request_notification(arg<int32_t>(rq, 0), rq.ports[0], rq.port_disps[0]));
       return 0;
     case gen::MIG_clock_get_time: {
       struct timespec ts;
