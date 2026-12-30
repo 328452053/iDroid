@@ -40,7 +40,11 @@ STUBS.update({
         public Runnable onRegisterDefault;
         public java.util.Map<Network,LinkProperties> links = new java.util.HashMap<>();
         public java.util.Map<Network,NetworkCapabilities> caps = new java.util.HashMap<>();
-        public Network getActiveNetwork() { return active; }
+        public boolean seedFails;
+        public Network getActiveNetwork() {
+            if (seedFails) throw new SecurityException("active network unavailable");
+            return active;
+        }
         public Network[] getAllNetworks() { return new Network[0]; }
         public LinkProperties getLinkProperties(Network n) { return links.get(n); }
         public NetworkCapabilities getNetworkCapabilities(Network n) {
@@ -322,6 +326,17 @@ public class TransportReplay {
         expectNoLink();
         Files.delete(blocker);
         Files.delete(staging);
+        // A failed synchronous seed must not unregister either live callback.
+        home = Files.createDirectory(home.resolve("denied"));
+        cm.seedFails = true;
+        cm.links.put(a, p);
+        cm.caps.put(a, wifi);
+        NetworkLink.start(c, home.toFile());
+        expectNoLink();
+        select(cm, a);
+        expectLink(0x0727, "192.0.2.1", "192.0.2.53");
+        cm.vpn.onAvailable(sideVpn);
+        expect(0x0d65, 0x0727);
         System.out.println("transport replay: "+count+" file-backed cases ok");
     }
 }

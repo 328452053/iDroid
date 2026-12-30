@@ -139,11 +139,13 @@ final class NetworkLink extends ConnectivityManager.NetworkCallback {
                     .build();
             cm.registerNetworkCallback(vpnReq, current.vpnCallback);
             if (current.defaultNetwork == null) {
-                current.defaultNetwork = cm.getActiveNetwork();
-                if (current.defaultNetwork != null) {
-                    try { current.defaultProperties = cm.getLinkProperties(current.defaultNetwork); }
-                    catch (RuntimeException ignored) { }
-                }
+                // The initial snapshot is optional. Keep both callbacks if either
+                // query fails so the next delivery can still publish routes and DNS.
+                try {
+                    current.defaultNetwork = cm.getActiveNetwork();
+                    if (current.defaultNetwork != null)
+                        current.defaultProperties = cm.getLinkProperties(current.defaultNetwork);
+                } catch (RuntimeException ignored) { }
             }
             current.refreshAll();
             current.acquireLock();
