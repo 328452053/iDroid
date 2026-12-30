@@ -897,11 +897,12 @@ final class MacControls extends FrameLayout {
     }
 
     private boolean typeText(CharSequence text) {
+        boolean supported = unicode ? MacKeyMap.canTypeText(text) : MacKeyMap.canTypeKeys(text);
+        if (!supported) {
+            Toast.makeText(getContext(), R.string.mac_unicode_unsupported, Toast.LENGTH_LONG).show();
+            return false;
+        }
         if (unicode) {
-            if (!MacKeyMap.canTypeText(text)) {
-                Toast.makeText(getContext(), R.string.mac_unicode_unsupported, Toast.LENGTH_LONG).show();
-                return false;
-            }
             if (latched.size() == 0 && !pressedKeys.hasModifier()) {
                 PanelLink link = linkSupplier.get();
                 if (link != null && link.macText(text.toString())) return true;
