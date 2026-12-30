@@ -345,11 +345,12 @@ final class MacControls extends FrameLayout {
         updateTrackpadChip();
         if (available) {
             if (active) {
-                externalBtn.setText(label != null && !label.isEmpty() ? label : "External");
+                externalBtn.setText(label != null && !label.isEmpty() ? label
+                        : getContext().getString(R.string.mac_external_display));
                 externalBtn.setTextColor(0xFFF5F5F7);
                 externalBtn.setBackground(pill(0x991C1C1E, dp(18)));
             } else {
-                externalBtn.setText("Use external");
+                externalBtn.setText(R.string.mac_use_external_display);
                 externalBtn.setTextColor(0xFFAEAEB2);
                 externalBtn.setBackground(pill(0x992C2C2E, dp(18)));
             }
