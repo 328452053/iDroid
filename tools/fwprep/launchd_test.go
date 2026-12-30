@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -2270,6 +2271,91 @@ func TestEnsureMacLinearWindowServerSurfacesPreservesPreferences(t *testing.T) {
 func TestRefreshMacLaunchdPrunesOnce(t *testing.T) {
 	for _, previous := range []string{"mac-7", "mac-8", "mac-9", "mac-13"} {
 		t.Run(previous, func(t *testing.T) { checkMacLaunchdUpgrade(t, previous) })
+	}
+}
+
+func TestRefreshMacLaunchdRestoresSystemCloudKit(t *testing.T) {
+	const daemon = "/System/Library/LaunchDaemons/com.apple.cloudd.plist"
+	const agent = "/System/Library/LaunchAgents/com.apple.cloudd.plist"
+	const endpoint = "com.apple.cloudd.system"
+	for _, old := range []string{"fresh", "mac-16", "mac-17", "mac-18", "mac-19", "mac-19+app"} {
+		t.Run(old, func(t *testing.T) {
+			root := t.TempDir()
+			if old == "mac-19+app" {
+				info := filepath.Join(root, "System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/Info.plist")
+				if err := os.MkdirAll(filepath.Dir(info), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(info, nil, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir := filepath.Join(root, "System/Library/xpc")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			system := map[string]any{
+				"Label":        "com.apple.cloudd",
+				"MachServices": map[string]any{endpoint: true},
+			}
+			original := maps.Clone(system)
+			original["RunAtLoad"] = true
+			original["KeepAlive"] = true
+			original["LaunchEvents"] = map[string]any{"com.apple.notifyd.matching": map[string]any{}}
+			user := map[string]any{
+				"Label":        "com.apple.cloudd",
+				"MachServices": map[string]any{"com.apple.cloudd": true},
+			}
+			cache := filepath.Join(dir, "launchd.plist")
+			source := cache
+			agentPath := filepath.Join(root, agent)
+			agents := filepath.Dir(agentPath)
+			if old != "fresh" {
+				source += ".orig"
+				agents += ".orig"
+				if err := writePlist(cache, map[string]any{"LaunchDaemons": map[string]any{}}); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, ".launchd.pruned"), []byte(old+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			jobs := map[string]any{daemon: original, agent: user}
+			if err := writePlist(source, map[string]any{"LaunchDaemons": jobs}); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(agents, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := writePlist(filepath.Join(agents, filepath.Base(agent)), user); err != nil {
+				t.Fatal(err)
+			}
+			if err := refreshMacLaunchd(root); err != nil {
+				t.Fatal(err)
+			}
+			read := func(file string) map[string]any {
+				t.Helper()
+				b, err := os.ReadFile(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var doc map[string]any
+				if _, err := plist.Unmarshal(b, &doc); err != nil {
+					t.Fatal(err)
+				}
+				return doc
+			}
+			got := read(cache)["LaunchDaemons"].(map[string]any)
+			if !reflect.DeepEqual(got[daemon], system) || got[agent] != nil {
+				t.Fatalf("expected only the on-demand system CloudKit job, got %v", got)
+			}
+			if !reflect.DeepEqual(read(filepath.Join(root, daemon)), system) {
+				t.Fatal("system CloudKit job on disk differs from launchd cache")
+			}
+			if _, err := os.Stat(agentPath); !os.IsNotExist(err) {
+				t.Fatalf("expected the user CloudKit agent to stay absent, stat returned %v", err)
+			}
+		})
 	}
 }
 
