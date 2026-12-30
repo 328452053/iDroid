@@ -635,6 +635,17 @@ func copyTreeIfMissing(src, dst string) error {
 	})
 }
 
+// The log of system updates, which macOS here never installs itself. At every boot
+// CleanupPreparePathService adds some 25 KB to it and runs its redaction's regular
+// expressions over the whole of it: 9 s of CPU after 66 boots, 0.3 s on a new one.
+func removeMacRestoreLog(root string) error {
+	err := os.Remove(filepath.Join(root, "System/Volumes/Data/MobileSoftwareUpdate/restore.log"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
 // "Click wallpaper to reveal desktop": a click on the wallpaper slides every window off the
 // bottom of the screen. On a touch screen a tap beside a window does it, and the windows look
 // gone (Safari "opening below the screen"). Off unless the user has chosen (Desktop & Dock).
