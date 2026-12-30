@@ -52,11 +52,12 @@ is built and is tested: [gpu/README.md](../../gpu/README.md).
   which unmaps the Shared pool block in `ikernel` before returning it on the ordered channel
   so preceding destroys arrive first), single-object `Submit` (selector `0x105`, which returns
   a nonzero host sequence number for non-queue destroys), and tracked queue destroys — remain
-  synchronous `kMethod` calls. Long-blocking calls (`TakeAnswers`, `SurfaceBlock`, `PoolTake`
-  [selector `16`, which also receives a `dma-buf` fd via `SCM_RIGHTS`], `kEventExport`,
-  `kEventImport`, and shader/pipeline compilation `Submit`s) use separate pooled connections
-  and drain pending one-way packets on the ordered connection first via a synchronous
-  `Features` (selector `3`) barrier.
+  synchronous `kMethod` calls. Long-blocking calls (`TakeAnswers`, `SurfaceBlock`,
+  `SurfaceBlockRelease`, `PoolTake` [selector `16`, which also receives a `dma-buf` fd via
+  `SCM_RIGHTS`], `Alloc`, `Free`, `kEventExport`, `kEventImport`, shader-read
+  `TEXTURE_FROM_IOSURFACE`, and shader/pipeline compilation `Submit`s) use separate pooled
+  connections and drain pending one-way packets on the ordered connection first via a
+  synchronous `Features` (selector `3`) barrier.
 - **G3. The device is described before it is opened.** `kHello` returns a device record
   that the bundle is answered from. `--gpu-record FILE` answers from a stored record with
   no host: a device object, nothing drawn (`gpu/record/`).

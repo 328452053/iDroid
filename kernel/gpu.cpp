@@ -113,6 +113,10 @@ constexpr uint32_t kRgfxBufferAtOffsetSize = 56;
 constexpr uint32_t kRgfxHeapOverPoolSize = 56;
 constexpr uint32_t kRgfxTextureFromBufferMinSize = 104;
 constexpr uint32_t kRgfxLinearTextureFromBufferMinSize = 112;
+// RgfxTextureFromIOSurface (reims_graphics_wire.h, wire v3): 120 bytes, desc.usage (u32) at offset 96.
+constexpr uint32_t kRgfxTextureFromIOSurfaceSize = 120;
+constexpr uint32_t kRgfxTextureFromIOSurfaceUsageOffset = 96;
+constexpr uint32_t kRgfxTextureUsageShaderRead = 1;
 constexpr uint32_t kRgfxWireVersion = 3;
 constexpr uint64_t kRgfxAllocationsOffset = 4ull << 20;
 constexpr uint32_t kRgfxContextObjIdShift = 40;
@@ -1332,7 +1336,14 @@ bool is_long_blocking_call(gpulink::Op op, uint32_t selector, const std::string&
     uint32_t type = 0;
     memcpy(&type, struct_in.data(), sizeof type);
     switch (type) {
-      case kRgfxCmdTextureFromIOSurface:
+      case kRgfxCmdTextureFromIOSurface: {
+        // gpu-host only waits on other contexts' surface writers when desc.usage == kShaderRead.
+        // Keep non-shader-read views (e.g. render targets) on the ordered ShmRpc channel.
+        if (struct_in.size() < kRgfxTextureFromIOSurfaceSize) return true;
+        uint32_t usage = 0;
+        memcpy(&usage, struct_in.data() + kRgfxTextureFromIOSurfaceUsageOffset, sizeof usage);
+        return usage == kRgfxTextureUsageShaderRead;
+      }
       case kRgfxCmdLibraryCreate:
       case kRgfxCmdRenderPipelineCreate:
       case kRgfxCmdComputePipelineCreate:
