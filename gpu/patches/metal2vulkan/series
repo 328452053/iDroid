@@ -115,3 +115,4 @@ Runtime-prefer-samples_beside-over-feedback-loop-in-.patch
 Runtime-disable-bufferDeviceAddressCaptureReplay-on-.patch
 Track-sampled-and-second-plane-fetch-tail-slots-in-t.patch
 Runtime-compact-Store-Private-and-Store-Buffers-sizi.patch
+Runtime-give-a-compute-pipeline-s-feedback-a-place-f.patch
