@@ -423,6 +423,15 @@ public class MainActivity extends Activity {
             finish();
             return;
         }
+        // A desktop window's opening size and display, which DesktopWindow.left compares with.
+        openedSize = savedInstanceState != null ? savedInstanceState.getParcelable("desktop_opened_size")
+                : DesktopWindow.openedSize(this);
+        openedDisplay = savedInstanceState != null ? savedInstanceState.getInt("desktop_opened_display", -1)
+                : DesktopWindow.desktopDisplay(this);
+        desktopArrived();  // recreated on another display than the one it was saved on
+        // A desktop monitor's window of another shape than the device's: opened again shaped.
+        // Not the watch's window: a task of its own in :watch, opened again as nothing else.
+        if (!(this instanceof WatchActivity) && DesktopWindow.reshape(this, Device.current(this), savedInstanceState)) return;
         displayManager = getSystemService(DisplayManager.class);
         powerManager = getSystemService(android.os.PowerManager.class);
         BatteryLink.start(this);  // the phone's battery, for the iOS running here
@@ -477,6 +486,9 @@ public class MainActivity extends Activity {
         maxVolume = Math.max(1, audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
         sentVolume = getSharedPreferences("volume", MODE_PRIVATE).getFloat("sent", -1);
         Device device = Device.current(this);
+        // The system this window is (DesktopWindow.left): never the watch's window, which
+        // DesktopWindow neither shapes nor opens again.
+        windowDevice = this instanceof WatchActivity ? null : device;
         tv = device == Device.TV;
         vision = device == Device.VISION;
         watch = device == Device.WATCH;
@@ -1419,6 +1431,13 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    public void onMultiWindowModeChanged(boolean multi, Configuration config) {
+        super.onMultiWindowModeChanged(multi, config);
+        desktopArrived();
+        if (panel != null) panel.windowModeChanged();
+    }
+
+    @Override
     public void onPictureInPictureModeChanged(boolean small, android.content.res.Configuration config) {
         super.onPictureInPictureModeChanged(small, config);
         // 画中画和窗口焦点回调的顺序因系统而异，缩小时立即停止采集。
@@ -1454,9 +1473,11 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        desktopArrived();
         if (link != null) link.refreshDisplayRotation();
         if (motionLink != null) motionLink.refreshDisplay(this);
         syncGuestDisplay();
+        if (panel != null) panel.windowModeChanged();
         if (newConfig.densityDpi != lastDensityDpi) {
             lastDensityDpi = newConfig.densityDpi;
             if (panel != null) panel.onDensityChanged();
@@ -1570,6 +1591,8 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putBoolean("pin_attempted", pinAttemptedThisVisit);
         out.putBoolean("pending_quick_actions", pendingQuickActions || recreatePendingQuickActions);
+        if (openedSize != null) out.putParcelable("desktop_opened_size", openedSize);
+        out.putInt("desktop_opened_display", openedDisplay);
     }
 
     @Override
@@ -2032,12 +2055,47 @@ public class MainActivity extends Activity {
         panel.setLink(link);
     }
 
+    /**
+     * The system this activity shows, as chosen when it was created: a switch chooses the next
+     * before this window stops, whose size is still this one's.
+     */
+    private Device windowDevice;
+    /**
+     * The size this window opened at, as the system gave it (DesktopWindow.left compares); its
+     * own, not shared.
+     */
+    private android.graphics.Point openedSize;
+    /** The desktop display openedSize was taken on; -1 while not in a desktop window. */
+    private int openedDisplay = -1;
+
+    /**
+     * A window moved onto a desktop monitor (opened on the phone's screen, or on another
+     * monitor): the size it arrives at is the system's, not one the person gave it, as one it
+     * opened at is.
+     */
+    private void desktopArrived() {
+        int display = DesktopWindow.desktopDisplay(this);
+        android.graphics.Point now = DesktopWindow.openedSize(this);
+        int[] o = DesktopShape.openedOn(display, openedDisplay,
+                openedSize == null ? null : new int[] {openedSize.x, openedSize.y},
+                now == null ? null : new int[] {now.x, now.y});
+        openedDisplay = display;
+        openedSize = o == null ? null : new android.graphics.Point(o[0], o[1]);
+    }
+
     @Override
     protected void onStop() {
         Kernel.DisplayFailure failure = displayedFailure;
         if (failure != null && Kernel.onEnd == end)
             failure.leave(isChangingConfigurations() || recreatingAfterRestart);
         if (timerWake != null) { timerWake.stop(); timerWake = null; }
+        if (windowDevice != null) {
+            // Once the person's size is saved, the opening size is theirs too if resized back to.
+            int what = DesktopWindow.left(this, windowDevice, openedSize);
+            if (openedSize != null
+                    && DesktopShape.openedAfter(what, new int[] {openedSize.x, openedSize.y}) == null)
+                openedSize = null;
+        }
         started = false;
         if (passwordWarning != null) {
             passwordWarning.dismiss();

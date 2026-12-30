@@ -295,6 +295,19 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   Release modifiers before committing composed text.
   Closing the keyboard restores the previous layout. A manual layout change or loss of
   focus cancels pending text. The regular keyboard remains available without the agent.
+- **Desktop windows (Samsung DeX, Android's desktop on a monitor; `DesktopWindow.java`,
+  `DesktopShape.java`, `DesktopReshape.java`).** A desktop window is any window, not
+  picture-in-picture, on a display not the device's own (DeX or Android's desktop on a
+  monitor), split screen there included; on the device's own screen, split screen and a
+  phone's pop-up windows are not. A free-form window on the device's own screen (a tablet's
+  or a Googlebook's desktop windowing) is not one yet: Android has no public call for a
+  window's mode, and it has not been tried on such a device. Such a window opens in the
+  device's shape (an iPhone portrait; a Mac its panel's, the running Mac's or else the one
+  its next boot takes on that monitor, 16:9 when neither is known) unless the person resized
+  it before: an app may not resize its own window, but it may say where a new one opens, so
+  the first window is opened again shaped, through `DesktopReshape`'s task. Each device keeps
+  its own size (full screen, the size a window opened or arrived at, and the app's own shape
+  are not taken for one). iOS stays upright in it: the panel does not turn with the monitor.
 - **Mac shortcuts.** Tap **⌘** to show editing actions such as Select All, Copy, Undo
   and Save. **Full Screen** sends **⌃⌘F** to enter or leave full screen in supported apps.
   These use the foreground Mac app's keyboard shortcuts and its own clipboard.
