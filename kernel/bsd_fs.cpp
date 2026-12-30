@@ -1246,8 +1246,12 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
           // VOL_CAP_FMT_VOL_GROUPS goes with path_from_id, as on a Mac: with the one and not the
           // other CarbonCore takes "/"'s parent for another volume's, and FSFindFolder and the
           // Component Manager (osascript's languages) find nothing.
+          // macOS assigns and keeps document IDs on the Data volume (set_guest_flags gives
+          // one under UF_TRACKED and writes it beside the flags in user.idroid.flags), so the
+          // capability is advertised there; the sealed system volume has none.
+          const uint32_t documents = (d::g_macos_ssv && mnt.fsid == kMacData.fsid) ? 0x80000u : 0u;
           const uint32_t fmt_caps = 0x1 | 0x2 | 0x4 | 0x40 | 0x80 | sensitive | 0x200 | 0x400 | 0x800 |
-                                    0x2000 | (path_from_id ? 0x4000u : 0u) | 0x20000 |
+                                    0x2000 | (path_from_id ? 0x4000u : 0u) | 0x20000 | documents |
                                     (joined ? 0x01000000u /*VOL_CAP_FMT_VOL_GROUPS*/ : 0u) |
                                     // VOL_CAP_FMT_CLONE_MAPPING (Darwin <sys/attr.h>)
                                     0x04000000u |
