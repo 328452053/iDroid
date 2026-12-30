@@ -35,7 +35,6 @@
     <string name="device_kernel_bad_pac">Không tìm thấy kernel có tính năng PAC bắt buộc.</string>
     <string name="device_memory">Bộ nhớ</string>
     <string name="device_memory_supported">%1$s được hỗ trợ. Khuyên dùng 8 GB.</string>
-    <string name="device_memory_experimental">Hỗ trợ %1$s còn đang thử nghiệm. Nên bật mở rộng bộ nhớ nếu có. Android có thể tắt iOS khi thiếu RAM.</string>
     <string name="device_memory_low">%1$s: khuyên dùng 8 GB. iOS có thể chậm hoặc bị Android tắt.</string>
     <string name="device_storage">Dung lượng trống</string>
     <string name="device_storage_ok">Còn trống %1$s</string>

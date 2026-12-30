@@ -381,7 +381,8 @@ public final class SetupActivity extends Activity {
                     Setup.kernelMinVersion(cpu.pauth));
         item(R.string.device_kernel, kernelText, kernel ? GREEN : RED);
 
-        memory();
+        boolean memory = memory();
+        ok &= memory;
 
         // Enough for a download, or only for an IPSW already on the phone (amber), or neither.
         boolean storage = Setup.storageOk(this), storageLocal = Setup.storageOkLocal(this);
@@ -395,46 +396,45 @@ public final class SetupActivity extends Activity {
         offerCleanup();
 
         if (!ok) {
-            boolean onlySpace = missing == null && kernel;
+            boolean onlySpace = missing == null && kernel && memory;
             if (onlySpace) button(body, getString(R.string.retry), v -> render());
             else text(body, getString(R.string.device_unsupported), 16, RED);
-            // A download given up on may be what takes the room: it can go from here, as the
-            // firmware's step, which this one keeps the user from, would let it.
-            if (onlySpace && !DownloadService.running() && !Kernel.hasFirmware(this)
-                    && FirmwareDownload.hasDownload(this))
-                button(body, getString(R.string.firmware_cancel), v -> cancelDownload());
+            // A download given up on may be what takes the room, or was left over from a build
+            // before a hardware check stopped setup: it can go from here, as the firmware's step,
+            // which this one keeps the user from, would let it.
+            offerCancelDownload();
         }
         next.setEnabled(ok);
     }
 
-    /** The device's memory as sold: what Android reports, rounded up to the nearest size sold. */
-    private int soldMemory() {
-        long total = Setup.totalMemory(this);
-        for (int gb : new int[] {2, 3, 4, 6, 8, 10, 12, 16, 18, 20, 24})
-            if (total <= ((long) gb << 30)) return gb;
-        return 32;
-    }
-
     /** Whether memory is at what the guide recommends: 8 GB (6 GB is supported on the iPhone). */
-    private boolean memoryOk() {
-        int sold = soldMemory();
-        return sold >= 8 || (sold == 6 && Device.current(this) == Device.PHONE);
+    private boolean memoryOk(int sold) {
+        return sold == 0 || sold >= 8 || (sold == 6 && Device.current(this) == Device.PHONE);
     }
 
     /** The device step's memory line. */
-    private String memoryText() {
-        int sold = soldMemory();
+    private String memoryText(long total, int sold, boolean supported) {
+        if (sold == 0) return Setup.bytes(total);
         String size = sold + " GB";
-        boolean phone = Device.current(this) == Device.PHONE;
+        if (!supported) return getString(R.string.device_memory_bad, size);
         if (sold >= 8) return size;
-        if (phone && sold == 6) return getString(R.string.device_memory_supported, size);
-        return getString(phone && sold == 4 ? R.string.device_memory_experimental : R.string.device_memory_low, size);
+        if (Device.current(this) == Device.PHONE && sold == 6)
+            return getString(R.string.device_memory_supported, size);
+        return getString(R.string.device_memory_low, size);
     }
 
-    /** Memory is advisory. Android reports less than the capacity sold, so use the same
-     * rounded size for the check and its label. Only the iPhone has been tested at 6 GB. */
-    private void memory() {
-        item(R.string.device_memory, memoryText(), memoryOk() ? GREEN : AMBER);
+    /**
+     * Android reports less than the capacity sold, so use the same rounded size for the check
+     * and its label. Devices with less than 6 GB cannot run iOS and stop setup (red); 6 GB is
+     * supported on the iPhone (green) and advisory on the other systems (amber).
+     */
+    private boolean memory() {
+        long total = Setup.totalMemory(this);
+        int sold = DeviceTier.soldMemoryGb(total);
+        boolean supported = DeviceTier.memorySupported(total);
+        item(R.string.device_memory, memoryText(total, sold, supported),
+                !supported ? RED : memoryOk(sold) ? GREEN : AMBER);
+        return supported;
     }
 
     private java.util.List<Step> steps() {
