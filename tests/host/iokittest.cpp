@@ -89,14 +89,14 @@ int create_host_thread(pthread_t* thread, const pthread_attr_t* attr, void* (*fn
 
 namespace vm {
 int map_anon(uint64_t* addr, uint64_t size, uint64_t, uint32_t, int) {
-  static uint32_t queues[8][0x10000 / sizeof(uint32_t)];
+  static uint32_t queues[16][0x10000 / sizeof(uint32_t)];
   static unsigned used;
   static uint32_t frame_info_queue[0x4000 / sizeof(uint32_t)];
   if (size == sizeof frame_info_queue) {
     *addr = reinterpret_cast<uint64_t>(frame_info_queue);
     return 0;
   }
-  if (size != sizeof queues[0] || used == 8) return 1;
+  if (size != sizeof queues[0] || used == 16) return 1;
   *addr = reinterpret_cast<uint64_t>(queues[used++]);
   return 0;
 }
@@ -3345,7 +3345,7 @@ int main() {
       {"id", Val(1)},
       {"planes", Val(3)},
       {"props", Val::dictOf({})},
-      {"children", Val::arrOf({service, mouse, pad, hid_node("pointer", 3, 1, 2), hid_node("touchscreen", 4, 0xD, 4), fb, camera, powerSource, platform, dtRoot, surfaceRoot, keystore, resources, scaler, hid_node("compassmotion", 20, 0xFF0C, 0x04), hid_node("compassmotionaccessory", 21, 0xFF0C, 0x08), physicalDisk, hid_node("buttons", 22, 0x0C, 1), apfs})},
+      {"children", Val::arrOf({service, mouse, pad, hid_node("pointer", 3, 1, 2), hid_node("touchscreen", 4, 0xD, 4), fb, camera, powerSource, platform, dtRoot, surfaceRoot, keystore, resources, scaler, hid_node("compassmotion", 20, 0xFF0C, 0x04), hid_node("compassmotionaccessory", 21, 0xFF0C, 0x08), physicalDisk, hid_node("buttons", 22, 0x0C, 1), apfs, hid_node("als", 23, 0xFF00, 0x04)})},
   });
   std::string registry = std::string("\xd3\x00\x00\x00", 4);
   encode(rootVal, true, registry);
@@ -5985,6 +5985,49 @@ auto test_compass_motion = []() {
     expect("xml paired boolean matches", match_xml(kPaired) != ~0ull, 1);
     expect("xml mismatched boolean rejected", match_xml(kMismatch) == ~0ull, 1);
     expect("xml unclosed boolean rejected", match_xml(kUnclosed) == ~0ull, 1);
+  }
+
+  {
+    std::string match;
+    putCStr(match, "<dict><key>PrimaryUsagePage</key><integer>65280</integer>"
+                   "<key>PrimaryUsage</key><integer>4</integer></dict>");
+    uint64_t als_obj = ask_port(2873, mig::Kobj::kIoMain, 0, match);
+    expect("ambient light service matched", als_obj != ~0ull, 1);
+    uint64_t als_conn = 0;
+    uint32_t* q = als_obj == ~0ull ? nullptr : open_hid_queue(als_obj, als_conn);
+    expect("ambient light queue opened", q != nullptr, 1);
+    if (q) {
+      expect("ambient light notify port registered", hid_request(2818, mig::Kobj::kIoConnect, als_conn).ret, 0);
+      auto send_als = [&](float x, float y, float z, uint64_t t_ns, uint32_t& out_level, double& out_cct) {
+        const uint32_t off = q[2];
+        hostlink::deliver_input({.kind = hostlink::Input::kSensor, .a = hostlink::kAmbientLight,
+                                 .x = x, .y = y, .z = z, .time_ns = t_ns});
+        const uint32_t end = q[2];
+        if (end <= off || off + 4 + 28 + 80 > end) return false;
+        const uint8_t* entry = reinterpret_cast<const uint8_t*>(q) + 12 + off;
+        uint32_t entry_size = 0;
+        memcpy(&entry_size, entry, 4);
+        if (entry_size != 28 + 80) return false;
+        const uint8_t* data = entry + 4 + 28;
+        memcpy(&out_level, data + 16, 4);
+        memcpy(&out_cct, data + 72, 8);
+        return true;
+      };
+      uint32_t level = 999;
+      double cct = -1.0;
+      const float nan = std::numeric_limits<float>::quiet_NaN();
+      expect("ambient light D65 event enqueued", send_als(95.047f, 100.0f, 108.883f, 9'000'000'000ull, level, cct), 1);
+      expect("ambient light D65 level", level, 100);
+      expect("ambient light D65 CCT near 6503K", cct > 6400.0 && cct < 6600.0, 1);
+      expect("ambient light pole event enqueued", send_als(0.5f, 0.1858f, 0.3142f, 9'010'000'000ull, level, cct), 1);
+      expect("ambient light pole CCT stays 0", cct == 0.0, 1);
+      expect("ambient light NaN event enqueued", send_als(nan, nan, nan, 9'020'000'000ull, level, cct), 1);
+      expect("ambient light NaN level clamped to 0", level, 0);
+      expect("ambient light NaN CCT stays 0", cct == 0.0, 1);
+      expect("ambient light negative Y event enqueued", send_als(1.0f, -1.0f, 0.0f, 9'030'000'000ull, level, cct), 1);
+      expect("ambient light negative Y level clamped to 0", level, 0);
+      expect("ambient light negative Y CCT stays 0", cct == 0.0, 1);
+    }
   }
 
   std::string rm = std::string("rm -rf ") + root;

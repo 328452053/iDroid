@@ -4762,7 +4762,7 @@ void ambient_light_from_host(HidService& d, double x, double y, double z, uint64
   q.e.size = sizeof q.e;
   q.e.type = 12;  // kIOHIDEventTypeAmbientLightSensor
   q.e.options = kHidOptAbsolute;
-  q.e.level = y < 0 ? 0 : y > 1e6 ? 1000000u : static_cast<uint32_t>(y);
+  q.e.level = !(y > 0) ? 0 : y > 1e6 ? 1000000u : static_cast<uint32_t>(y);
   q.e.color_space = 1;
   q.e.color[0] = x;
   q.e.color[1] = y;
@@ -4770,9 +4770,13 @@ void ambient_light_from_host(HidService& d, double x, double y, double z, uint64
   q.e.illuminance = y;
   // McCamy's approximation, from the chromaticity.
   const double sum = x + y + z;
-  if (sum > 0) {
-    const double n = (x / sum - 0.3320) / (0.1858 - y / sum);
-    q.e.color_temperature = ((449 * n + 3525) * n + 6823.3) * n + 5520.33;
+  if (std::isfinite(sum) && sum > 0) {
+    const double denom = 0.1858 - y / sum;
+    if (std::fabs(denom) > 1e-6) {
+      const double n = (x / sum - 0.3320) / denom;
+      const double cct = ((449 * n + 3525) * n + 6823.3) * n + 5520.33;
+      if (std::isfinite(cct) && cct > 0) q.e.color_temperature = cct;
+    }
   }
   hid_enqueue(d, &q, sizeof q);
 }
