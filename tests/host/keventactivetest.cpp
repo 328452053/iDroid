@@ -1343,6 +1343,37 @@ void test_lazy_eventfd_and_persistent_epoll() {
   close(kq_fd);
 }
 
+void test_machport_readd_resamples_enabled() {
+  ipc::mock_reset();
+  auto kr = kqueue_create();
+  check(!kr.err && kr.v0 > 0, "mp-readd: kqueue_create");
+  int kq_fd = static_cast<int>(kr.v0);
+  Event64 ev{};
+
+  // Enabled EVFILT_MACHPORT re-added with EV_ADD (without EV_ENABLE) re-samples readiness.
+  Event64 add_en{85, EVFILT_MACHPORT, EV_ADD | EV_CLEAR, 0, 0, 0x85, {}};
+  check(kevent64_call(kq_fd, &add_en, 1, &ev, 1, 0) == 0, "mp-readd: initial empty attach");
+  ipc::mock_set_msgs(85, 1);
+  check(kevent64_call(kq_fd, &add_en, 1, &ev, 1, 0) == 1 && ev.ident == 85 && ev.udata == 0x85,
+        "mp-readd: EV_ADD on enabled machport re-samples queued message");
+  Event64 del_en{85, EVFILT_MACHPORT, EV_DELETE, 0, 0, 0, {}};
+  check(kevent64_call(kq_fd, &del_en, 1, nullptr, 0, 0) == 0, "mp-readd: delete port 85");
+
+  // Disabled EVFILT_MACHPORT touched with EV_ADD (without EV_ENABLE) stays disabled until EV_ENABLE.
+  ipc::mock_set_msgs(86, 1);
+  Event64 add_dis{86, EVFILT_MACHPORT, EV_ADD | EV_DISABLE, 0, 0, 0x86, {}};
+  check(kevent64_call(kq_fd, &add_dis, 1, &ev, 1, 0) == 0, "mp-readd: disabled attach stays quiet");
+  Event64 touch_only{86, EVFILT_MACHPORT, EV_ADD, 0, 0, 0x8600, {}};
+  check(kevent64_call(kq_fd, &touch_only, 1, &ev, 1, 0) == 0,
+        "mp-readd: EV_ADD without EV_ENABLE keeps disabled machport disabled");
+  Event64 enable{86, EVFILT_MACHPORT, EV_ENABLE, 0, 0, 0x8600, {}};
+  check(kevent64_call(kq_fd, &enable, 1, &ev, 1, 0) == 1 && ev.ident == 86 && ev.udata == 0x8600,
+        "mp-readd: EV_ENABLE delivers queued message");
+
+  fd_closed(kq_fd);
+  close(kq_fd);
+}
+
 }  // namespace
 }  // namespace kevent
 }  // namespace idroid
@@ -1360,6 +1391,7 @@ int main() {
   idroid::kevent::test_kevent_id_and_workloop_collect_pin();
   idroid::kevent::test_timer_overflow_saturation();
   idroid::kevent::test_lazy_eventfd_and_persistent_epoll();
+  idroid::kevent::test_machport_readd_resamples_enabled();
   if (idroid::kevent::g_failures) return 1;
   puts("keventactivetest: all ok");
   return 0;

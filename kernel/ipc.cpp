@@ -137,6 +137,20 @@ struct SetLink {
 };
 static_assert(sizeof(SetLink) <= 64);
 
+// One EVFILT_MACHPORT registration on a port or port set. Multiple tasks can hold
+// watches on the same port across receive-right check-in (e.g. launchd's dormant
+// MachServices knote alongside a checked-in daemon's dispatch_mach knote), and one
+// task can watch a port from multiple kqueues or udata-specific sources.
+struct ReadyWatch {
+  ReadyWatch* next;
+  uint64_t cookie;
+  int32_t task;       // -1 when Port::hook's inline slot is empty
+  uint32_t task_gen;
+  uint32_t name;      // watched Mach port name (knote ident) in `task`
+  bool posted;        // port id is queued in `task`'s ring for this watch
+};
+static_assert(sizeof(ReadyWatch) <= 32);
+
 struct Port {
   // Preserved atomically across port slot reuse: a thread waking from shm::wait(&seq)
   // may still touch seq/waiters after this slot is recycled; gen distinguishes slot reuse.
@@ -181,10 +195,7 @@ struct Port {
   uint32_t mscount;
   NotifyRef ns_notify;
   uint64_t context;
-  int32_t hook_task;          // task whose kevent watches this port (-1: none)
-  uint32_t hook_name;         // the name it watches it by there (its knote's ident)
-  uint64_t hook_cookie;
-  bool hook_posted;           // it is in that task's ring, not yet taken out by the watcher
+  ReadyWatch hook;            // inline primary kevent watch (hook.task == -1: none); hook.next chains extras
   uint64_t deadline;
   bool armed;
   // An eventlink's end (kobj_data: its count): the other end; how a thread is associated
@@ -250,6 +261,7 @@ struct ExcAction {
 
 struct Task {
   bool used;
+  uint32_t gen;                 // monotonic generation across task slot reuse
   int32_t pid;
   uint32_t task_port;           // port id of its task port
   uint32_t task_name_port;      // port id of its restricted task_name port
@@ -296,6 +308,7 @@ struct Ipc {
   uint32_t io_object[kMaxIoObjects];  // head of each node's live registry ports under the IPC lock
   uint32_t port_free_q[kMaxPorts];  // O(1) FIFO reuse maximizes reuse distance (avoids send-once/queued ABA)
   SetLink* setlink_free;            // pooled under g->lock to avoid nested shm::Lock on CFRunLoop member churn
+  ReadyWatch* watch_free;           // pooled under g->lock for multi-watcher ports
   Port ports[kMaxPorts];
   Task tasks[kMaxTasks];
 };
@@ -455,6 +468,57 @@ bool check_recv_port_limit(int t) {
   return false;
 }
 
+bool watch_task_alive(const ReadyWatch& w) {
+  return w.task >= 0 && w.task < kMaxTasks && g->tasks[w.task].used &&
+         g->tasks[w.task].gen == w.task_gen;
+}
+
+void free_watch_node(ReadyWatch* w) {
+  w->next = g->watch_free;
+  g->watch_free = w;
+}
+
+void clear_all_watches(Port& p) {
+  while (ReadyWatch* w = p.hook.next) {
+    p.hook.next = w->next;
+    free_watch_node(w);
+  }
+  p.hook = {};
+  p.hook.task = -1;
+}
+
+template <typename Pred>
+void remove_watches_if(Port& p, Pred&& pred) {
+  if (p.hook.task < 0) return;
+  ReadyWatch** cur = &p.hook.next;
+  while (ReadyWatch* w = *cur) {
+    if (pred(*w)) {
+      *cur = w->next;
+      free_watch_node(w);
+    } else {
+      cur = &w->next;
+    }
+  }
+  if (pred(p.hook)) {
+    if (ReadyWatch* next = p.hook.next) {
+      p.hook = *next;
+      free_watch_node(next);
+    } else {
+      p.hook = {};
+      p.hook.task = -1;
+    }
+  }
+}
+
+int32_t logged_hook_task(const Port& p) {
+  if (p.hook.task < 0) return -1;
+  for (const ReadyWatch* w = &p.hook; w; w = w->next)
+    if (watch_task_alive(*w) && w->task == p.recv_task) return w->task;
+  for (const ReadyWatch* w = &p.hook; w; w = w->next)
+    if (watch_task_alive(*w)) return w->task;
+  return -1;
+}
+
 void free_port(uint32_t id) {
   Port& p = g->ports[id];
   if (!p.used) return;
@@ -464,6 +528,7 @@ void free_port(uint32_t id) {
     while (*link && *link != id) link = &g->ports[*link].io_next;
     if (*link) *link = p.io_next;
   }
+  clear_all_watches(p);
   set_recv_task(p, -1);
   p.used = false;
   g->port_free_q[g->port_free_tail] = id;
@@ -547,7 +612,7 @@ uint32_t try_alloc_port(Kind kind) {
     p.kind = kind;
     p.qlimit = kDefaultQlimit;
     p.recv_task = -1;
-    p.hook_task = -1;
+    p.hook.task = -1;
     p.owner_task = -1;
     return id;
   }
@@ -700,6 +765,12 @@ void detach_dn_notify(int t, uint32_t idx, Entry& e) {
 void notify(NotifyRef r, uint32_t msgid, uint32_t value);
 
 void release_name_slot(int t, uint32_t idx, Entry& e) {
+  if (e.port && e.port != kDead && port_alive(e.port, e.port_gen)) {
+    const uint32_t dead_name = name_of(t, idx);
+    remove_watches_if(g->ports[e.port], [&](const ReadyWatch& w) {
+      return !watch_task_alive(w) || (w.task == t && w.name == dead_name);
+    });
+  }
   uint8_t next_gen = static_cast<uint8_t>((e.gen + 1u) & 0x3fu);
   e = {};
   e.gen = next_gen;
@@ -735,19 +806,41 @@ void wake_watch(Task& t) {
 }
 
 void post_hook(Port& p, uint32_t id) {
-  if (p.hook_task < 0) return;
-  Task& t = g->tasks[p.hook_task];
+  if (p.hook.task < 0 || p.recv_task < 0) return;
+  const int recv_t = p.recv_task;
+  Task& t = g->tasks[recv_t];
+  if (!t.used) return;
+  const uint32_t tgen = t.gen;
+  bool matched = false;
+  bool already_posted = false;
+  bool need_post = false;
+  for (ReadyWatch* w = &p.hook; w; w = w->next) {
+    if (w->task == recv_t && w->task_gen == tgen) {
+      matched = true;
+      if (w->posted) already_posted = true;
+      else need_post = true;
+    }
+  }
+  if (!matched) return;
   // A port is in the ring once however many messages arrive before the watcher runs (a
   // busy system keeps it waiting), and what does not fit is not forgotten: a message
   // whose arrival nobody hears of stays in its port for good.
-  if (!p.hook_posted) {
-    uint32_t next = (t.ring_tail + 1) % kRing;
-    if (next != t.ring_head) {
-      t.ring[t.ring_tail] = id;
-      t.ring_tail = next;
-      p.hook_posted = true;
-    } else {
-      t.ring_overflow = true;
+  if (need_post) {
+    bool in_ring = already_posted;
+    if (!in_ring) {
+      uint32_t next = (t.ring_tail + 1) % kRing;
+      if (next != t.ring_head) {
+        t.ring[t.ring_tail] = id;
+        t.ring_tail = next;
+        in_ring = true;
+      } else {
+        t.ring_overflow = true;
+      }
+    }
+    if (in_ring) {
+      for (ReadyWatch* w = &p.hook; w; w = w->next) {
+        if (w->task == recv_t && w->task_gen == tgen) w->posted = true;
+      }
     }
   }
   wake_watch(t);
@@ -762,12 +855,19 @@ void post_hook(Port& p, uint32_t id) {
 // emulated: libdispatch crashes on an EV_VANISHED it did not ask for by deleting the knote
 // ("Unexpected EV_VANISHED"), and a knote that is silent costs nothing.
 void hook_on_arrival(Port& p, uint32_t id, int t, uint32_t name) {
-  if (p.hook_task != t) return;
-  if (p.hook_name != name) {
-    p.hook_task = -1;
-    return;
+  if (p.hook.task < 0) return;
+  const uint32_t tgen = g->tasks[t].gen;
+  remove_watches_if(p, [&](const ReadyWatch& w) {
+    return !watch_task_alive(w) || (w.task == t && w.name != name);
+  });
+  if (p.head && p.hook.task >= 0) {
+    for (const ReadyWatch* w = &p.hook; w; w = w->next) {
+      if (w->task == t && w->task_gen == tgen) {
+        post_hook(p, id);
+        break;
+      }
+    }
   }
-  if (p.head) post_hook(p, id);
 }
 
 // Threads blocked receiving on port `id` look again (its hook is not told).
@@ -923,7 +1023,7 @@ void destroy_set(uint32_t set_id, bool wake_self = true) {
   while (SetLink* l = s.members) set_unlink(l);
   s.alive = false;
   set_recv_task(s, -1);
-  s.hook_task = -1;
+  clear_all_watches(s);
   if (wake_self) wake(set_id);
   else s.seq.fetch_add(1, std::memory_order_release);
   free_port(set_id);
@@ -1240,7 +1340,7 @@ void enqueue(uint32_t id, Msg* m) {
   }
   each_receive_right(m, [&](uint32_t port) { g->ports[port].in_queue_of = id; });
   ILOG(kTrap, "  enqueue id %u -> port %u (recv task %d, hook task %d, in %u sets, queued %u)", m->id, id,
-       p.recv_task, p.hook_task, p.nsets, p.count);
+       p.recv_task, logged_hook_task(p), p.nsets, p.count);
   if (log_on(Log::kTrap) && !private_method_reply(m)) log_message_strings(m);
   if (log_on(Log::kLoad)) {
     for (uint32_t i = 0; i < m->ndesc; ++i)
@@ -1257,7 +1357,7 @@ void enqueue(uint32_t id, Msg* m) {
   if ((p.count == 64 || p.count == 512) && log_on(Log::kMissing)) {
     int32_t rp = p.recv_task >= 0 && g->tasks[p.recv_task].used ? g->tasks[p.recv_task].pid : -1;
     logf("ikernel: port %u backlog %u (receiver pid %d task %d, hook task %d, in %u sets, last id %#x)", id, p.count, rp,
-         p.recv_task, p.hook_task, p.nsets, m->id);
+         p.recv_task, logged_hook_task(p), p.nsets, m->id);
   }
   wake(id);
   for (SetLink* l = p.sets; l; l = l->port_next) {
@@ -1296,7 +1396,9 @@ void kill_port(uint32_t id, bool wake_self) {
       leave_sets(id);
       set_recv_task(p, -1);
       p.recv_moves++;
-      p.hook_task = -1;
+      // Keep surviving tasks' dormant watches (such as launchd's MachServices knote) so
+      // hook_on_arrival and later messages wake the supervisor once R_RECEIVE returns.
+      remove_watches_if(p, [](const ReadyWatch& w) { return !watch_task_alive(w); });
       Msg* m = shm::make<Msg>();
       m->id = 69;
       m->from_kernel = true;
@@ -2467,26 +2569,37 @@ void* watch_main(void*) {
     bool collect = false;
     {
       IpcHold h;
+      const uint32_t tgen = t.gen;
       collect = t.fileports_pending;
       t.fileports_pending = false;
       if (t.ring_overflow) {
         t.ring_overflow = false;
         for (uint32_t id = 1; id < g->port_hi; ++id) {
           const Port& p = g->ports[id];
-          if (p.used && p.hook_task == g_task && (p.kind == Kind::kSet || (p.head && p.recv_task == g_task)))
-            overflow.push_back(p.hook_cookie);
+          if (!p.used || p.hook.task < 0 || p.recv_task != g_task) continue;
+          if (p.kind == Kind::kSet ? (p.ready_head != nullptr) : (p.head != nullptr)) {
+            for (const ReadyWatch* w = &p.hook; w; w = w->next) {
+              if (w->task == g_task && w->task_gen == tgen) overflow.push_back(w->cookie);
+            }
+          }
         }
       }
       while (nbatch < 32 && t.ring_head != t.ring_tail) {
         uint32_t id = t.ring[t.ring_head];
         t.ring_head = (t.ring_head + 1) % kRing;
         Port& p = g->ports[id];
-        // A queued port id can outlive the hook that posted it.
-        if (p.used && p.hook_task == g_task && p.hook_posted) {
-          p.hook_posted = false;
-          // A port whose receive right has left this task (in a message, or extracted by
-          // another task) is not this task's kevent's to hear of.
-          if (p.kind == Kind::kSet || p.recv_task == g_task) batch[nbatch++] = p.hook_cookie;
+        if (!p.used || p.hook.task < 0) continue;
+        // A queued port id can outlive the hook that posted it, and a port whose receive
+        // right has left this task is not this task's kevent's to hear of.
+        const bool deliver = (p.recv_task == g_task);
+        for (ReadyWatch* w = &p.hook; w; w = w->next) {
+          if (w->task == g_task && w->task_gen == tgen && w->posted) {
+            w->posted = false;
+            if (deliver) {
+              if (nbatch < 32) batch[nbatch++] = w->cookie;
+              else overflow.push_back(w->cookie);
+            }
+          }
         }
       }
       if (overflow.empty() && nbatch == 0 && t.ring_head == t.ring_tail && !t.ring_overflow) {
@@ -2527,6 +2640,7 @@ int new_task(int32_t pid) {
   for (int t = 0; t < kMaxTasks; ++t) {
     Task& tk = g->tasks[t];
     if (tk.used) continue;
+    const uint32_t next_gen = tk.gen + 1 ? tk.gen + 1 : 1;
     // Fresh slots come zero-initialized from memfd; reused slots were cleared by
     // task_destroy(), so only reclaim memfd pages if the prior task grew very large.
     if (tk.ever_used && tk.name_hi > 4096) {
@@ -2535,6 +2649,7 @@ int new_task(int32_t pid) {
     memset(static_cast<void*>(&tk), 0, sizeof tk);
     tk.used = true;
     tk.ever_used = true;
+    tk.gen = next_gen;
     tk.pid = pid;
     tk.name_next = 0x10;
     tk.name_hi = 0x10;
@@ -2672,6 +2787,11 @@ void task_destroy(int t, int32_t pid) {
     detach_dn_notify(t, i, e);
     clear_rev(t, ep, i);
     e = {};
+    if (ep && ep != kDead && port_alive(ep, ep_gen)) {
+      remove_watches_if(g->ports[ep], [&](const ReadyWatch& w) {
+        return !watch_task_alive(w) || w.task == t;
+      });
+    }
     if (was_pset) {
       destroy_set(ep, false);
     } else {
@@ -5190,10 +5310,29 @@ uint64_t set_ready_hook(uint32_t name, ReadyHook hook, uint64_t cookie) {
     key = port_key(e->port);
     g_hook.store(hook, std::memory_order_release);
     Port& p = g->ports[e->port];
-    p.hook_task = g_task;
-    p.hook_name = name;
-    p.hook_cookie = cookie;
-    p.hook_posted = false;
+    remove_watches_if(p, [](const ReadyWatch& w) { return !watch_task_alive(w); });
+    const uint32_t tgen = g->tasks[g_task].gen;
+    ReadyWatch* found = nullptr;
+    if (p.hook.task >= 0) {
+      for (ReadyWatch* w = &p.hook; w; w = w->next) {
+        if (w->task == g_task && w->task_gen == tgen && w->cookie == cookie) {
+          found = w;
+          break;
+        }
+      }
+    }
+    if (found) {
+      found->name = name;
+      found->posted = false;
+    } else if (p.hook.task < 0) {
+      p.hook = {nullptr, cookie, g_task, tgen, name, false};
+    } else {
+      ReadyWatch* w = g->watch_free;
+      if (w) g->watch_free = w->next;
+      else w = shm::make<ReadyWatch>();
+      *w = {p.hook.next, cookie, g_task, tgen, name, false};
+      p.hook.next = w;
+    }
     ready = p.kind == Kind::kSet ? (p.ready_head != nullptr) : (p.head != nullptr);
   }
   start_watch();
@@ -5204,9 +5343,13 @@ uint64_t set_ready_hook(uint32_t name, ReadyHook hook, uint64_t cookie) {
 void clear_ready_hook(uint32_t name, uint64_t cookie) {
   IpcHold h;
   Entry* e = entry(name);
-  if (e && port_alive(e->port, e->port_gen)) {
+  if (e && e->port != kDead && port_alive(e->port, e->port_gen)) {
     Port& p = g->ports[e->port];
-    if (p.hook_task == g_task && p.hook_cookie == cookie) p.hook_task = -1;
+    const uint32_t tgen = g->tasks[g_task].gen;
+    remove_watches_if(p, [&](const ReadyWatch& w) {
+      return !watch_task_alive(w) ||
+             (w.task == g_task && w.task_gen == tgen && w.cookie == cookie);
+    });
   }
 }
 

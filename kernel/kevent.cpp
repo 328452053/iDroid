@@ -1805,7 +1805,9 @@ int apply(int kq, const Kev& c) {
     k.enabled = false;
     active_list_remove(i);
   }
-  if ((c.flags & EV_ENABLE) || (c.filter == EVFILT_SOCK && (c.flags & (EV_ADD | EV_DISABLE)) == EV_ADD)) {
+  if ((c.flags & EV_ENABLE) ||
+      ((c.filter == EVFILT_SOCK || (c.filter == EVFILT_MACHPORT && k.enabled)) &&
+       (c.flags & (EV_ADD | EV_DISABLE)) == EV_ADD)) {
     if (!k.enabled && c.filter == EVFILT_TIMER && k.interval && k.fired && k.deadline) {
       // Fold in missed periods before this call can collect the pending
       // event. Resume timing even if the next deadline is still ahead.
@@ -1820,6 +1822,11 @@ int apply(int kq, const Kev& c) {
         (k.kev.filter == EVFILT_SOCK && !k.active && sock_can_arm(k)))
       epoll_arm(i);
     if (k.kev.filter == EVFILT_MACHPORT) {
+      struct Pin {
+        Kq& q;
+        explicit Pin(Kq& queue) : q(queue) { ++q.active_refs; }
+        ~Pin() { --q.active_refs; }
+      } pin(g_kqs[kq]);
       uint32_t sz;
       uint64_t cookie = k.hook_cookie;
       uint32_t port = static_cast<uint32_t>(k.kev.ident);
