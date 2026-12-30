@@ -663,6 +663,25 @@ int main() {
     } else {
       printf("ok resolve_stat metadata reuse\n");
     }
+    // What is missing from the sealed volume is remembered; elsewhere it is looked up each time.
+    for (const char* name : {"/usr/lib/absent", "/usr/lib/absent-dir/x", "/usr/local/absent"}) {
+      const bool sealed = strncmp(name, "/usr/local", 10) != 0;
+      bool first = false, again = false, there = false;
+      path::resolve_stat(name, true, host_buf, &rst, &have_st, nullptr, nullptr, &first);
+      path::resolve_stat(name, true, host_buf, &rst, &have_st, nullptr, nullptr, &again);
+      std::string made = std::string(root) + name;
+      const bool nested = strstr(name, "-dir/") != nullptr;
+      const std::string parent = made.substr(0, made.rfind('/'));
+      if (nested) mkdir(parent.c_str(), 0755);
+      if (int fd = open(made.c_str(), O_CREAT | O_WRONLY, 0644); fd >= 0) close(fd);
+      path::resolve_stat(name, true, host_buf, &rst, &have_st, nullptr, nullptr, &there);
+      unlink(made.c_str());
+      if (nested) rmdir(parent.c_str());
+      path::invalidate_sys_cache();
+      const bool ok = first && again && there == sealed && !have_st == sealed && made == host_buf;
+      printf("%s missing %s\n", ok ? "ok" : "FAIL", name);
+      if (!ok) ++failures;
+    }
     // fchdir may use the host's canonical directory only inside the sealed
     // tree. Neither a file nor an invalid fd may change the caller's cwd.
     for (const char* dir : {"/usr/lib", "/usr/local", "/System/Library/Caches", "/System/Volumes/Data"}) {
