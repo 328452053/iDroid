@@ -929,6 +929,7 @@ var macDisabledAgents = map[string]bool{
 	"com.apple.managedcorespotlightd":                        true,
 	"com.apple.spotlightknowledged.importer":                 true,
 	"com.apple.spotlightknowledged.updater":                  true,
+	"com.apple.metadata.mdwrite":                             true,
 	"com.apple.findmy.findmylocateagent":                     true,
 	"com.apple.findmymacmessenger":                           true,
 	"com.apple.ScreenTimeSettingsAgent":                      true,
@@ -968,7 +969,7 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-20\n"
+const macLaunchdPruneVersion = "mac-21\n"
 
 func hasMacAppCryptex(root string) bool {
 	_, err := os.Stat(filepath.Join(root, "System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/Info.plist"))
