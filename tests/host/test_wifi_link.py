@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Replay late Android callbacks and inspect WifiLink's real packets on an in-memory socket."""
 
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -750,7 +751,8 @@ class WifiLinkTest(unittest.TestCase):
             (runtime_stub / "LocationManager.java").write_text("package android.location; public class LocationManager {}\n")
             subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-d", str(runtime_stub),
                             str(runtime_stub / "LocationManager.java")], check=True)
-            subprocess.run(["java", "-cp", f"{runtime_stub}:{tmp}", "dev.idroid.panel.WifiReplay", "legacy-location"],
+            classpath = os.pathsep.join((str(runtime_stub), tmp))
+            subprocess.run(["java", "-cp", classpath, "dev.idroid.panel.WifiReplay", "legacy-location"],
                            check=True, timeout=20)
 
     def test_display_privacy(self):
