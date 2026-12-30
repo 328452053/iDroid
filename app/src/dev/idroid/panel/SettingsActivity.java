@@ -2008,6 +2008,7 @@ public final class SettingsActivity extends Activity {
                                 performBootstrapUninstall(current, root, finalLive.roots, true))
                         .show();
                 Dialogs.danger(dialog);
+                Dialogs.danger(dialog, android.content.DialogInterface.BUTTON_NEUTRAL);
             });
         }, "bootstrap-inspect").start();
     }
@@ -2460,39 +2461,14 @@ public final class SettingsActivity extends Activity {
         String defaultSerial = Kernel.defaultSerial(this);
         String current = Kernel.serial(this);
         String detail = getString(R.string.settings_serial_detail, system, defaultSerial);
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(0, 0, 0, 0);
-        TextView helper = new TextView(this);
-        helper.setText(detail);
-        helper.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        helper.setTextColor(GREY);
-        helper.setGravity(Gravity.CENTER);
-        helper.setLineSpacing(dp(2), 1.15f);
-        content.addView(helper, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
         LinearLayout inputRow = new LinearLayout(this);
         inputRow.setOrientation(LinearLayout.HORIZONTAL);
         inputRow.setGravity(Gravity.CENTER_VERTICAL);
-        android.widget.EditText edit = new android.widget.EditText(this);
+        EditText edit = Dialogs.field(this);
         edit.setSingleLine(true);
         edit.setTypeface(Typeface.MONOSPACE);
-        edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         edit.setLetterSpacing(0.06f);
-        edit.setGravity(Gravity.CENTER_VERTICAL);
-        edit.setTextColor(WHITE);
-        edit.setHintTextColor(GREY);
         edit.setHint(defaultSerial);
-        final int accent = ui.accent;
-        final GradientDrawable fieldBg = new GradientDrawable();
-        fieldBg.setColor(ThemePrefs.inputFill(this));
-        fieldBg.setCornerRadius(dp(8));
-        fieldBg.setStroke(Math.max(1, dp(1)), ui.line);
-        edit.setBackground(fieldBg);
-        edit.setOnFocusChangeListener((v, focused) -> fieldBg.setStroke(
-                Math.max(1, dp(1)), focused ? accent : ui.line));
-        edit.setPadding(dp(14), dp(8), dp(14), dp(8));
         edit.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
                 | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -2503,28 +2479,9 @@ public final class SettingsActivity extends Activity {
             edit.setText(current);
             edit.setSelection(current.length());
         }
-        edit.setMinimumHeight(dp(50));
         inputRow.addView(edit, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button random = new Button(this);
-        random.setAllCaps(false);
-        random.setText(R.string.settings_serial_random);
-        random.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        random.setTypeface(Typeface.DEFAULT_BOLD);
-        random.setTextColor(accent);
-        random.setMinWidth(0);
-        random.setMinimumWidth(0);
-        random.setMinHeight(dp(50));
-        random.setMinimumHeight(dp(50));
-        random.setPadding(dp(12), dp(8), dp(12), dp(8));
-        random.setGravity(Gravity.CENTER);
-        random.setStateListAnimator(null);
-        GradientDrawable randomBg = new GradientDrawable();
-        randomBg.setColor(ui.card);
-        randomBg.setCornerRadius(dp(8));
-        random.setBackground(new android.graphics.drawable.RippleDrawable(
-                ColorStateList.valueOf((accent & 0x00FFFFFF) | 0x33000000), randomBg, null));
-        random.setOnClickListener(v -> {
+        Button random = Dialogs.button(this, R.string.settings_serial_random, v -> {
             String generated = Kernel.randomSerial();
             edit.setError(null);
             edit.setText(generated);
@@ -2534,14 +2491,10 @@ public final class SettingsActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         rlp.leftMargin = dp(10);
         inputRow.addView(random, rlp);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        ilp.topMargin = dp(16);
-        content.addView(inputRow, ilp);
-
         Dialogs.Modal dialog = Dialogs.builder(this)
                 .setTitle(R.string.settings_serial)
-                .setView(content)
+                .setMessage(detail)
+                .setView(inputRow)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, null)
                 .create();
@@ -2681,14 +2634,15 @@ public final class SettingsActivity extends Activity {
         }
         java.util.List<Device> installed = new java.util.ArrayList<>();
         for (Device d : Device.listed()) if (d.installed(this)) installed.add(d);
-        String[] names = new String[installed.size()];
+        String[] names = new String[installed.size()], systems = new String[installed.size()];
         for (int i = 0; i < names.length; i++) {
             Device d = installed.get(i);
-            names[i] = d.name + " · " + d.system + " " + d.version;
+            names[i] = d.name;
+            systems[i] = d.system + " " + d.version;
         }
         Dialogs.builder(this)
                 .setTitle(R.string.settings_delete_system_choose)
-                .setItems(names, (dialog, which) -> confirmDelete(installed.get(which)))
+                .setItems(names, systems, (dialog, which) -> confirmDelete(installed.get(which)))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }
@@ -3225,37 +3179,19 @@ public final class SettingsActivity extends Activity {
     private void promptCustomResolution(MacDesktop.Config cfg) {
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
-        form.setPadding(dp(24), dp(8), dp(24), dp(4));
-
-        TextView note = new TextView(this);
-        note.setText(R.string.mac_desktop_custom_hint);
-        note.setTextColor(GREY);
-        note.setTextSize(13);
-        form.addView(note);
-
-        int fieldPad = dp(14);
-        EditText widthInput = new EditText(this);
+        EditText widthInput = Dialogs.field(this), heightInput = Dialogs.field(this);
         widthInput.setHint(R.string.mac_desktop_custom_width);
-        widthInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        widthInput.setTextColor(WHITE);
-        widthInput.setHintTextColor(GREY);
         widthInput.setText(String.valueOf(cfg.customWidth));
-        widthInput.setBackgroundResource(R.drawable.dialog_input_bg);
-        widthInput.setPadding(fieldPad, dp(12), fieldPad, dp(12));
-        form.addView(widthInput, ui.wrap(dp(12)));
-
-        EditText heightInput = new EditText(this);
         heightInput.setHint(R.string.mac_desktop_custom_height);
-        heightInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        heightInput.setTextColor(WHITE);
-        heightInput.setHintTextColor(GREY);
         heightInput.setText(String.valueOf(cfg.customHeight));
-        heightInput.setBackgroundResource(R.drawable.dialog_input_bg);
-        heightInput.setPadding(fieldPad, dp(12), fieldPad, dp(12));
-        form.addView(heightInput, ui.wrap(dp(8)));
+        for (EditText input : new EditText[] {widthInput, heightInput}) {
+            input.setInputType(InputType.TYPE_CLASS_NUMBER);
+            form.addView(input, ui.wrap(form.getChildCount() == 0 ? 0 : dp(10)));
+        }
 
         Dialogs.builder(this)
                 .setTitle(R.string.mac_desktop_custom_title)
+                .setMessage(R.string.mac_desktop_custom_hint)
                 .setView(form)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
@@ -3794,7 +3730,7 @@ public final class SettingsActivity extends Activity {
             runOnUiThread(() -> {
                 collecting = false;
                 if (isFinishing() || isDestroyed()) return;
-                android.widget.EditText editor = new android.widget.EditText(this);
+                EditText editor = Dialogs.field(this);
                 editor.setMaxLines(10);
                 editor.setTextSize(13);
                 editor.setSaveEnabled(false);
@@ -3896,10 +3832,10 @@ public final class SettingsActivity extends Activity {
         String version = version();
         // Show exactly what goes in the URL before leaving the app. Keep the chooser
         // for questions, ideas and reports without device details.
-        String[] choices = {getString(R.string.feedback_prefill) + "\n" + version + " · " + phone,
-                getString(R.string.feedback_chooser)};
+        String[] choices = {getString(R.string.feedback_prefill), getString(R.string.feedback_chooser)};
+        String[] details = {version + " · " + phone, null};
         Dialogs.builder(this).setTitle(R.string.settings_feedback)
-                .setItems(choices, (dialog, which) -> {
+                .setItems(choices, details, (dialog, which) -> {
                     // Use the field ids in bug.yml. A body parameter bypasses the required form.
                     String url = which == 0 ? android.net.Uri.parse(SOURCE + "/issues/new").buildUpon()
                             .appendQueryParameter("template", "bug.yml")

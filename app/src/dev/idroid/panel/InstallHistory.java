@@ -3,15 +3,12 @@ package dev.idroid.panel;
 
 import android.app.Activity;
 import android.app.Dialog;
-import android.os.Build;
-import android.view.Gravity;
 import android.view.View;
-import android.view.Window;
-import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.TextView;
+
+import dev.idroid.panel.ui.ThemeKt;
 
 import java.util.List;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -24,7 +21,7 @@ final class InstallHistory {
     private final LinearLayout rows;
     private final ProgressBar progress;
     private final float scale;
-    private final Dialog dialog;
+    private Dialog dialog;
     private final Ui ui;
     private String last;
 
@@ -42,7 +39,6 @@ final class InstallHistory {
         progress = new ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
         progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ui.accent));
-        dialog = new Dialog(a, R.style.Idroid_Dialog);
     }
 
     private int dp(int n) { return Math.round(n * scale); }
@@ -58,51 +54,26 @@ final class InstallHistory {
         v.setText(text);
         v.setTextColor(color);
         v.setTextSize(size);
+        v.setTypeface(ThemeKt.typeface(activity, 400));
         v.setPadding(0, dp(2), 0, dp(2));
         parent.addView(v, -1, -2);
         return v;
     }
 
     private void open() {
-        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout card = column();
-        card.setPadding(dp(24), dp(22), dp(24), dp(8));
-        TextView title = label(card, activity.getString(R.string.ipa_history), 22, ui.textPrimary);
-        title.setGravity(Gravity.START);
-        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
-                android.graphics.Typeface.NORMAL));
-        card.addView(progress, -1, dp(12));
-        ScrollView scroll = new ScrollView(activity);
-        scroll.addView(rows, -1, -2);
-        card.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
-        label(card, activity.getString(R.string.ipa_note), 12, ui.textSecondary);
-        // M3-style right-aligned text action instead of a full-width centered label.
-        LinearLayout actions = new LinearLayout(activity);
-        actions.setGravity(Gravity.END);
-        actions.setPadding(0, dp(4), 0, dp(4));
-        TextView close = label(actions, activity.getString(android.R.string.ok), 14, ui.accent);
-        close.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-        close.setMinHeight(dp(40));
-        close.setGravity(Gravity.CENTER);
-        close.setPadding(dp(14), 0, dp(14), 0);
-        android.util.TypedValue outValue = new android.util.TypedValue();
-        activity.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outValue, true);
-        if (outValue.resourceId != 0) close.setBackgroundResource(outValue.resourceId);
-        close.setOnClickListener(v -> dialog.dismiss());
-        card.addView(actions, -1, -2);
-        dialog.setContentView(card);
-        Window w = dialog.getWindow();
-        w.setBackgroundDrawable(ui.sheet(dp(28)));
-        if (Build.VERSION.SDK_INT >= 31) w.setBackgroundBlurRadius(dp(20));
+        LinearLayout content = column();
+        content.addView(progress, -1, dp(12));
+        content.addView(rows, -1, -2);
+        label(content, activity.getString(R.string.ipa_note), 13, ui.textSecondary);
+        dialog = Dialogs.builder(activity).setTitle(R.string.ipa_history).setView(content)
+                .setPositiveButton(android.R.string.ok, null).create();
         ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
         dialog.setOnDismissListener(d -> timer.shutdownNow());
-        w.getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        dialog.getWindow().getDecorView().addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(View v) { }
             public void onViewDetachedFromWindow(View v) { timer.shutdownNow(); }
         });
         dialog.show();
-        int width = Math.min(activity.getResources().getDisplayMetrics().widthPixels - dp(40), dp(390));
-        w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
         timer.scheduleWithFixedDelay(() -> {
             if (activity.isFinishing() || activity.isDestroyed()) {
                 timer.shutdownNow();
@@ -147,7 +118,7 @@ final class InstallHistory {
             label(item, time, 12, ui.textSecondary);
             if (!j.detail.isEmpty() && !"installed".equals(j.stage)) label(item, detail(j.detail), 13, ui.warn);
         }
-        progress.setVisibility(active ? View.VISIBLE : View.INVISIBLE);
+        progress.setVisibility(active ? View.VISIBLE : View.GONE);
     }
 
     /** The palette's colour for a stage that is not running: done, failed, or in between. */

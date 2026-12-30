@@ -385,21 +385,13 @@ final class UpdateCheck {
     }
 
     /**
-     * The dialog that offers a newer release; with "skip this version" at a start's (a beta
+     * The sheet that offers a newer release; with "skip this version" at a start's (a beta
      * build's has the release page instead: skipped, the next change's would be offered).
      */
     static void offer(Activity a, Release r, boolean atLaunch) {
-        TextView notes = new TextView(a);
-        notes.setText(r.notes.isEmpty() ? a.getString(R.string.update_no_notes) : r.notes);
-        notes.setTextSize(14);
-        notes.setTextColor(a.getColor(R.color.dialog_message));
-        notes.setLineSpacing(0f, 1.4f);
-        notes.setTextIsSelectable(true);
-        int pad = (int) (24 * a.getResources().getDisplayMetrics().density);
-        notes.setPadding(pad, pad / 3, pad, 0);
-        Dialogs.Builder b = Dialogs.builder(a)
+        Dialogs.Builder b = Dialogs.sheet(a)
                 .setTitle(a.getString(r.beta ? R.string.update_title_beta : R.string.update_title, r.version, currentVersion(a)))
-                .setView(notes);
+                .setMessage(r.notes.isEmpty() ? a.getString(R.string.update_no_notes) : r.notes);
         if (atLaunch) {
             // Answered (a button, or back): not shown again in this process.
             b.setPositiveButton(R.string.update_download, (d, w) -> {
@@ -427,7 +419,7 @@ final class UpdateCheck {
             b.setNegativeButton(R.string.update_later, null);
             b.setNeutralButton(R.string.update_page, (d, w) -> open(a, r.page));
         }
-        b.show();
+        b.show().<TextView>findViewById(android.R.id.message).setTextIsSelectable(true);
     }
 
     static String currentVersion(Context c) {

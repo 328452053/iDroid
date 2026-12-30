@@ -591,7 +591,6 @@ public class MainActivity extends Activity {
                 .setTitle(R.string.battery_warn_title)
                 .setMessage(Device.current(this).words(getString(R.string.battery_warn_body)))
                 .setPositiveButton(R.string.battery_allow, (d, w) -> Setup.requestBatteryUnrestricted(this))
-                .setNeutralButton(R.string.battery_skip_confirm, null)
                 .setNegativeButton(R.string.battery_dont_ask, (d, w) -> Setup.dismissBatteryPrompt(this))
                 .show();
     }

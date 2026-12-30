@@ -20,7 +20,6 @@
     <color name="glass_line">#77FFFFFF</color>
 
     <!-- Dialog text and filled input fields. -->
-    <color name="dialog_message">#FFD1D1D6</color>
     <color name="dialog_input_fill">#FF1C1C1E</color>
 
     <!-- Inline settings segmented control. -->

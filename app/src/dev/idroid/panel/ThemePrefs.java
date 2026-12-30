@@ -95,11 +95,6 @@ final class ThemePrefs {
                 android.R.color.system_accent1_200, android.R.color.system_accent1_600);
     }
 
-    static int inputFill(Context c) {
-        return pick(c, R.color.dialog_input_fill,
-                android.R.color.system_neutral1_800, android.R.color.system_neutral1_100);
-    }
-
     static boolean isDark(Context context) {
         int night = context.getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK;

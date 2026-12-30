@@ -14,8 +14,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityEvent;
-import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.FrameLayout;
@@ -23,7 +21,6 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 
@@ -507,151 +504,10 @@ final class Ui {
         return bgDrawable;
     }
 
-    /**
-     * Native Android centered single-choice dialog with left RadioButtons and a right-aligned
-     * borderless cancel action.
-     */
+    /** Asks for one of {@code labels}, of which {@code checked} is in effect. */
     android.app.Dialog choose(CharSequence title, String[] labels, int checked, ChoiceChoice picked) {
-        final android.app.Dialog dialog = new android.app.Dialog(a, R.style.Idroid_Dialog_Transparent);
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        dialog.setCanceledOnTouchOutside(true);
-
-        FrameLayout wrap = new FrameLayout(a);
-        wrap.setPadding(dp(24), dp(24), dp(24), dp(24));
-
-        LinearLayout cardBox = new LinearLayout(a);
-        cardBox.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(card);
-        cardBg.setCornerRadius(dp(24));
-        cardBox.setBackground(cardBg);
-        cardBox.setClipToOutline(true);
-        cardBox.setPadding(0, dp(20), 0, dp(12));
-
-        if (title != null && title.length() > 0) {
-            TextView head = new TextView(a);
-            head.setText(title);
-            head.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-            head.setTextColor(textPrimary);
-            head.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            head.setGravity(Gravity.START);
-            head.setPadding(dp(24), 0, dp(24), dp(12));
-            cardBox.addView(head);
-        }
-
-        ScrollView choices = new ScrollView(a);
-        choices.setVerticalScrollBarEnabled(false);
-        LinearLayout list = new LinearLayout(a);
-        list.setOrientation(LinearLayout.VERTICAL);
-        choices.addView(list, new FrameLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        if (labels.length > 8) {
-            // Let the list shrink in short windows, keeping the title and Cancel visible.
-            cardBox.addView(choices, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, dp(52 * 8), 1));
-        } else {
-            cardBox.addView(choices, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        }
-
-        ColorStateList radioTint = new ColorStateList(
-                new int[][] {
-                        new int[] {android.R.attr.state_checked},
-                        new int[] {}
-                },
-                new int[] {accent, textSecondary}
-        );
-
-        for (int i = 0; i < labels.length; i++) {
-            final int which = i;
-            boolean selected = i == checked;
-            LinearLayout row = new LinearLayout(a);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(dp(50));
-            row.setPadding(dp(18), dp(6), dp(24), dp(6));
-            row.setBackground(ripple());
-            row.setContentDescription(labels[i]);
-            row.setSelected(selected);
-            // The row is what a screen reader lands on: give it the radio-button's class
-            // name and checked state, as the old accessibility delegate did, or the
-            // single-choice semantics live only on a decorative, unfocusable child.
-            row.setAccessibilityDelegate(new android.view.View.AccessibilityDelegate() {
-                @Override
-                public void onInitializeAccessibilityNodeInfo(View host,
-                        android.view.accessibility.AccessibilityNodeInfo info) {
-                    super.onInitializeAccessibilityNodeInfo(host, info);
-                    info.setClassName(android.widget.RadioButton.class.getName());
-                    info.setCheckable(true);
-                    info.setChecked(host.isSelected());
-                    info.setClickable(true);
-                }
-            });
-
-            android.widget.RadioButton radio = new android.widget.RadioButton(a);
-            radio.setChecked(selected);
-            radio.setButtonTintList(radioTint);
-            radio.setClickable(false);
-            radio.setFocusable(false);
-            radio.setBackground(null);
-            radio.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rlp.rightMargin = dp(12);
-            row.addView(radio, rlp);
-
-            TextView label = new TextView(a);
-            label.setText(labels[i]);
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            label.setTextColor(textPrimary);
-            row.addView(label, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-
-            row.setOnClickListener(v -> {
-                radio.setChecked(true);
-                if (dialog.isShowing()) dialog.dismiss();
-                picked.onChoice(which);
-            });
-            list.addView(row, new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        }
-
-        LinearLayout footerBar = new LinearLayout(a);
-        footerBar.setOrientation(LinearLayout.HORIZONTAL);
-        footerBar.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        footerBar.setPadding(dp(16), dp(8), dp(16), 0);
-        Button cancel = new Button(a);
-        cancel.setText(android.R.string.cancel);
-        cancel.setAllCaps(false);
-        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        cancel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        cancel.setTextColor(accent);
-        cancel.setBackground(ripple());
-        cancel.setStateListAnimator(null);
-        cancel.setPadding(dp(16), dp(8), dp(16), dp(8));
-        cancel.setOnClickListener(v -> dialog.dismiss());
-        footerBar.addView(cancel);
-        cardBox.addView(footerBar);
-
-        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardLp.gravity = Gravity.CENTER;
-        wrap.addView(cardBox, cardLp);
-        dialog.setContentView(wrap);
-
-        android.view.Window w = dialog.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(0));
-            w.setGravity(Gravity.CENTER);
-            w.setWindowAnimations(R.style.Animation_Idroid_Dialog);
-            android.view.WindowManager.LayoutParams lp = w.getAttributes();
-            lp.width = android.view.WindowManager.LayoutParams.MATCH_PARENT;
-            lp.height = android.view.WindowManager.LayoutParams.WRAP_CONTENT;
-            lp.gravity = Gravity.CENTER;
-            lp.dimAmount = 0.5f;
-            lp.flags |= android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND;
-            w.setAttributes(lp);
-        }
-        dialog.show();
-        return dialog;
+        return Dialogs.builder(a).setTitle(title).setChoices(labels, checked, (d, which) -> picked.onChoice(which))
+                .setNegativeButton(android.R.string.cancel, null).show();
     }
 
     interface ChoiceChoice {

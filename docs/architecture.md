@@ -245,7 +245,7 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
 `scripts/build-apk.sh`):
 
 - **The app's own screens (`ui/`, `ScreenActivity.kt`).** They are moving from views made by hand
-  (`Ui.java`, `Dialogs.java`) to Compose: the setup guide (`SetupActivity.kt`) and the settings'
+  (`Ui.java`) to Compose: the setup guide (`SetupActivity.kt`) and the settings'
   display page (`DisplayActivity.kt`) have. `ui/` is the kit: `Theme.kt` (colours, Inter, text
   sizes), `Page.kt` (a scrolling page under a glass header), `Guide.kt` (the pages of a guide),
   `Settings.kt` (the rows), `Overlay.kt` (menus and alerts), `Controls.kt`, `Signs.kt` and
@@ -253,6 +253,8 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   `NoteItem` and `CustomItem`; the kit decides how they look. Only what floats over a page is glass, in
   three grades (`GlassTier`): blurred and bent at the edge from Android 13, blurred on Android
   12, solid before it and where the user turned blurs off or saves power.
+  `Dialogs.kt` is the same alert made of views, in a window of its own: for the screens still made
+  by hand, and for what stands over a running iOS.
 - **The setup guide (`SetupActivity.kt`, `Setup.java`).** Five pages: which system, the check of
   the device and its GPU, Android's limits, the firmware, the first start. Each is made from one
   snapshot of the state (`Seen`), read anew twice a second, and `settle` moves on from a page

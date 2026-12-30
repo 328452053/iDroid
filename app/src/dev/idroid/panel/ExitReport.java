@@ -120,6 +120,6 @@ final class ExitReport {
                 });
         Dialogs.Modal shown = dialog.show();
         // "Clear" deletes the stored report; the share action stays accent-coloured.
-        Dialogs.tint(shown, android.content.DialogInterface.BUTTON_NEUTRAL, R.color.error);
+        Dialogs.danger(shown, android.content.DialogInterface.BUTTON_NEUTRAL);
     }
 }

@@ -117,6 +117,19 @@ object Hue {
 
 val LocalPalette = staticCompositionLocalOf { Palette.Light }
 
+/** Inter for a view that is not Compose; before Android 10 the system's font. See [Fonts]. */
+fun typeface(c: Context, weight: Int): Typeface = typefaces.getOrPut(weight) {
+    if (Build.VERSION.SDK_INT < 29) {
+        return@getOrPut Typeface.create(if (weight < 500) "sans-serif" else "sans-serif-medium", Typeface.NORMAL)
+    }
+    val font = android.graphics.fonts.Font.Builder(c.resources, R.font.inter)
+        .setWeight(weight).setFontVariationSettings("'wght' $weight").build()
+    Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(font).build())
+        .setStyle(FontStyle(weight, FontStyle.FONT_SLANT_UPRIGHT)).setSystemFallback("sans-serif").build()
+}
+
+private val typefaces = HashMap<Int, Typeface>()
+
 /**
  * Inter for the scripts it has (app/res/font/inter.ttf); the system's fonts have the others. From
  * Android 10 on the typeface says its weight itself: by it the system picks, or makes, a bold for
@@ -139,12 +152,7 @@ private class Fonts(c: Context) {
         if (Build.VERSION.SDK_INT < 29) {
             return FontFamily(Font(R.font.inter, weight, variationSettings = FontVariation.Settings(FontVariation.weight(w))))
         }
-        val font = android.graphics.fonts.Font.Builder(c.resources, R.font.inter)
-            .setWeight(w).setFontVariationSettings("'wght' $w").build()
-        return FontFamily(
-            Typeface.CustomFallbackBuilder(android.graphics.fonts.FontFamily.Builder(font).build())
-                .setStyle(FontStyle(w, FontStyle.FONT_SLANT_UPRIGHT)).setSystemFallback("sans-serif").build(),
-        )
+        return FontFamily(typeface(c, w))
     }
 
     companion object {
