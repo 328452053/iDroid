@@ -4438,6 +4438,75 @@ int main() {
         check_child("resumed swap 181 completed on host with pace_hidden=false",
                     wait_sig(603) && g_case_m_last_pace.load() == 0);
 
+        // A display that shows its pictures but takes longer for each than the compositor draws
+        // them: here each waits until it is let go. SwapEnd returns with kSwapsPending swaps
+        // unshown, no more, and long before the second it waits at most.
+        static std::vector<uint32_t> g_slow_shown;
+        static size_t g_slow_allowed = 0;
+        const auto case_m_hook = g_present_hidden_hook;
+        g_present_hidden_hook = [](uint32_t surface, bool* copied, bool* hidden, bool) -> bool {
+          if (surface == 0) return false;
+          std::unique_lock<std::mutex> lock(g_swap_test_lock);
+          g_swap_test_cv.wait_for(lock, std::chrono::seconds(4),
+                                  [] { return g_slow_shown.size() < g_slow_allowed; });
+          g_slow_shown.push_back(surface);
+          if (copied) *copied = true;
+          if (hidden) *hidden = false;
+          return true;
+        };
+        auto slow_shown = [] {
+          std::lock_guard<std::mutex> lock(g_swap_test_lock);
+          return g_slow_shown.size();
+        };
+        auto slow_allow = [](size_t pictures) {
+          {
+            std::lock_guard<std::mutex> lock(g_swap_test_lock);
+            g_slow_allowed = pictures;
+          }
+          g_swap_test_cv.notify_all();
+        };
+        // SwapEnd with two swaps before it, the first of which is let go 100 ms later: whether it
+        // returned only then, and not for the second it waits at most.
+        auto third_waited = [&](uint32_t surf, uint64_t sig, size_t pictures) {
+          std::atomic<bool> let_go{false};
+          std::thread host([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            let_go.store(true);
+            slow_allow(pictures);
+          });
+          int64_t elapsed_ms = 0;
+          const bool sent = send_ms(surf, sig, &elapsed_ms) == 0;
+          const bool waited = let_go.load();
+          host.join();
+          return sent && waited && elapsed_ms < 900;
+        };
+        int64_t slow_ms[2] = {};
+        check_child("enqueue swap 185 on a slow display", send_ms(185, 610, &slow_ms[0]) == 0);
+        check_child("enqueue swap 186 behind it", send_ms(186, 611, &slow_ms[1]) == 0);
+        check_child("SwapEnd returned at once with one swap before it, or none",
+                    slow_ms[0] < 900 && slow_ms[1] < 900 && slow_shown() == 0);
+        check_child("SwapEnd of 187 waited for the first of two swaps before it, and no longer",
+                    third_waited(187, 612, 1) && slow_shown() == 1);
+        slow_allow(3);
+        check_child("every swap of the slow display was released",
+                    wait_sig(610) && wait_sig(611) && wait_sig(612));
+
+        // An eventless swap that another replaced is none that waits: behind 188 and 190,
+        // SwapEnd of 191 returns once 188 is shown.
+        check_child("enqueue swap 188 on the slow display", send_ms(188, 613, &slow_ms[0]) == 0);
+        check_child("enqueue eventless swap 189", sendFrame(189, 189) == 0);
+        check_child("enqueue eventless swap 190 in its place", sendFrame(190, 190) == 0);
+        check_child("SwapEnd of 191 did not count the replaced swap",
+                    third_waited(191, 614, 4) && slow_shown() == 4);
+        slow_allow(6);
+        check_child("the swaps around the replaced one were released", wait_sig(613) && wait_sig(614));
+        {
+          std::lock_guard<std::mutex> lock(g_swap_test_lock);
+          check_child("the slow display showed every swap but the replaced one, in order",
+                      g_slow_shown == std::vector<uint32_t>({185, 186, 187, 188, 190, 191}));
+        }
+        g_present_hidden_hook = case_m_hook;
+
         // N: Combined kSwap hide transition and swaps_blank() early wakeup.
         static std::atomic<int> g_case_n_swaps{0};
         static std::atomic<bool> g_case_n_entered_sleep{false};
@@ -4452,7 +4521,7 @@ int main() {
           if (hidden) *hidden = true;
           return gpulink::SwapResult::Panel;
         };
-        // After Case M's copied swap 181, g_front_on_host is true and shown is empty,
+        // After the slow display's copied swap 191, g_front_on_host is true and shown is empty,
         // so 1 wait + 1 signal takes the combined kSwap path. IOSurface token 0x3212
         // and the legacy connection 0x3008 both name host event 8.
         check_child("enqueue first hidden swap 182 via combined kSwap",
@@ -4483,6 +4552,45 @@ int main() {
           g_case_n_exited_sleep.store(true);
           return false;
         };
+
+        // One eventless swap replaces two that wait on the hidden display, the second of them
+        // with a picture that cannot be shown. Both their SwapEnds return with it, and not after
+        // the two seconds they wait at most.
+        {
+          auto held = [&](uint32_t surf_id, int holds) {
+            for (int i = 0; i < 400 && holds_of(surf_id) != holds; ++i)
+              std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            // SwapEnd holds the surface just before it queues the swap.
+            if (holds) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            return holds_of(surf_id) == holds;
+          };
+          std::atomic<int> returned{0};
+          std::vector<std::thread> callers;
+          auto call = [&](uint32_t swap_id, uint32_t surf_id) {
+            callers.emplace_back([&returned, &sendFrame, swap_id, surf_id] {
+              sendFrame(swap_id, surf_id);
+              returned.fetch_add(1);
+            });
+          };
+          call(192, 192);
+          for (int i = 0; i < 400 && !g_case_n_entered_sleep.load(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          call(193, 193);
+          check_child("hidden swap 193 waits behind 192", held(193, 1));
+          call(194, kInvalidLayoutSurf);
+          check_child("hidden swap 194 waits behind 193", held(kInvalidLayoutSurf, 1));
+          call(195, 195);
+          check_child("hidden swap 195 replaced both", held(193, 0) && held(kInvalidLayoutSurf, 0));
+          check_child("no SwapEnd returned before a picture was let go", returned.load() == 0);
+          const auto t0 = std::chrono::steady_clock::now();
+          g_case_n_release_sleep.store(true);
+          for (std::thread& caller : callers) caller.join();
+          check_child("every SwapEnd returned with the swap that replaced its own",
+                      std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(1000));
+        }
+        g_case_n_entered_sleep.store(false);
+        g_case_n_release_sleep.store(false);
+        g_case_n_exited_sleep.store(false);
         std::thread blanker([&] {
           for (int i = 0; i < 100 && !g_case_n_entered_sleep.load(); ++i)
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
