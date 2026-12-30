@@ -7,6 +7,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -2947,6 +2948,30 @@ static void test_apfs_space_info() {
   expect("APFS space info has the Data volume",
          ool.find("<key>disk1s2</key>") != std::string::npos && ool.find("<key>fs_used</key>") != std::string::npos, 1);
   expect("APFS other selectors unsupported", call(9, &ool) != 0, 1);
+
+  // The iSC container has its disk's 512 MB, all free, not the host's storage.
+  std::string isc;
+  for (uint64_t c = node; c != ~0ull && isc.empty(); c = ask_port(2802, mig::Kobj::kIoIterator, iter)) {
+    const uint64_t other = ask_port(2862, mig::Kobj::kIoObject, c, type);
+    std::string req, reply;
+    put32(req, 8);
+    req.append(32, '\0');
+    if (other != ~0ull &&
+        ask(2872, static_cast<uint32_t>(other), req, nullptr, mig::Kobj::kIoConnect, nullptr, &reply) == 0 &&
+        reply.find("<key>disk2</key>") != std::string::npos)
+      isc = reply;
+  }
+  auto number = [&](const char* key) -> uint64_t {
+    size_t at = isc.find(std::string("<key>") + key + "</key>");
+    if (at == std::string::npos || (at = isc.find("<integer", at)) == std::string::npos ||
+        (at = isc.find('>', at)) == std::string::npos)
+      return ~0ull;
+    return strtoull(isc.c_str() + at + 1, nullptr, 0);
+  };
+  expect("iSC container's size", number("size") == uint64_t{512} << 20, 1);
+  expect("iSC container's free space", number("free") == uint64_t{512} << 20, 1);
+  expect("iSC container's used space", number("used") == 0, 1);
+  expect("iSC volume's size", number("fs_size") == uint64_t{512} << 20, 1);
 }
 
 // AppleKeyStore selector 17 (aks_get_device_state) and 35 (aks_get_extended_device_state, read by
@@ -3289,15 +3314,29 @@ int main() {
       {"name", Val("Container")}, {"class", Val("IOMedia")},
       {"chain", Val::arrOf({Val("IOMedia"), Val("IOStorage"), Val("IOService"), Val("IORegistryEntry"), Val("OSObject")})},
       {"id", Val(16)}, {"planes", Val(1)},
-      {"props", Val::dictOf({{"BSD Name", Val("disk0s1")}, {"Whole", Val(false)}, {"Size", Val(uint64_t{128} << 30)}})},
+      {"props", Val::dictOf({{"BSD Name", Val("disk0s1")}, {"Whole", Val(false)}, {"Size", Val(uint64_t{128} << 30)},
+                             {"Base", Val(uint64_t{24576} + (512 << 20))}})},
       {"children", Val::arrOf({apfsScheme})},
+  });
+  Val iscMedia = Val::dictOf({
+      {"name", Val("iSCContainer")}, {"class", Val("IOMedia")},
+      {"chain", Val::arrOf({Val("IOMedia"), Val("IOStorage"), Val("IOService"), Val("IORegistryEntry"), Val("OSObject")})},
+      {"id", Val(46)}, {"planes", Val(1)},
+      {"props", Val::dictOf({{"BSD Name", Val("disk0s2")}, {"Whole", Val(false)}, {"Size", Val(uint64_t{512} << 20)},
+                             {"Base", Val(uint64_t{24576})}})},
+      {"children", Val::arrOf({apfs_node("AppleAPFSContainerScheme", 47, Val::dictOf({}), Val::arrOf({
+          apfs_node("AppleAPFSMedia", 48, Val::dictOf({{"BSD Name", Val("disk2")}, {"Whole", Val(true)},
+                                                       {"Size", Val(uint64_t{512} << 20)}}), Val::arrOf({
+              apfs_node("AppleAPFSContainer", 49, Val::dictOf({}), Val::arrOf({
+                  apfs_node("AppleAPFSVolume", 50, Val::dictOf({{"BSD Name", Val("disk2s1")}}),
+                            Val::arrOf({}))}))}))}))})},
   });
   Val physicalDisk = Val::dictOf({
       {"name", Val("APPLE SSD")}, {"class", Val("IOMedia")},
       {"chain", Val::arrOf({Val("IOMedia"), Val("IOStorage"), Val("IOService"), Val("IORegistryEntry"), Val("OSObject")})},
       {"id", Val(15)}, {"planes", Val(1)},
       {"props", Val::dictOf({{"BSD Name", Val("disk0")}, {"Whole", Val(true)}, {"Size", Val(uint64_t{128} << 30)}})},
-      {"children", Val::arrOf({containerMedia})},
+      {"children", Val::arrOf({containerMedia, iscMedia})},
   });
   Val rootVal = Val::dictOf({
       {"name", Val("Root")},
@@ -5590,6 +5629,32 @@ auto test_compass_motion = []() {
       const uint64_t second_par = ask_port(2802, mig::Kobj::kIoIterator, it_one);
       expect("non-recursive parent iterator yields only immediate IOMedia parent",
              first_par != ~0ull && conforms_to(first_par, "IOMedia") && second_par == ~0ull, 1);
+
+      // The disk ends with its last partition; the iSC one keeps its own size.
+      auto disk_number = [&](uint64_t node, const char* key) -> uint64_t {
+        std::string req, reply;
+        putCStr(req, key);
+        put32(req, 16);
+        uint64_t v = 0;
+        if (node == ~0ull || ask(2812, static_cast<uint32_t>(node), req, &reply) != 0 || reply.size() < 12) return 0;
+        memcpy(&v, reply.data() + 4, 8);
+        return v;
+      };
+      std::string isc_match;
+      putCStr(isc_match, "<dict><key>BSD Name</key><string>disk0s2</string></dict>");
+      const uint64_t isc = ask_port(2873, mig::Kobj::kIoObject, 0, isc_match);
+      const uint64_t part_base = disk_number(disk0s1, "Base"), part_size = disk_number(disk0s1, "Size");
+      struct statfs storage{};
+      char storage_path[path::kMax];
+      path::resolve("/private/var", true, storage_path);
+      expect("statfs of the storage", statfs(storage_path, &storage), 0);
+      // Compared whole: expect() takes 32 bits.
+      expect("disk0s1 has the storage's size",
+             part_size != 0 && part_size == uint64_t{storage.f_blocks} * storage.f_bsize, 1);
+      expect("disk0s2 keeps its size", disk_number(isc, "Size") == uint64_t{512} << 20, 1);
+      expect("disk0s1 starts where disk0s2 ends",
+             part_base != 0 && part_base == disk_number(isc, "Base") + disk_number(isc, "Size"), 1);
+      expect("disk0 ends with disk0s1", disk_number(first_par, "Size") == part_base + part_size, 1);
 
       if (blk_dev != ~0ull) {
         std::string req_down;
