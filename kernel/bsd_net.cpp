@@ -6152,6 +6152,12 @@ Sys dns4(const uint64_t* a) {
 // the sockaddr payload itself is native. Drains ai_canonname and non-IPv4 records cleanly.
 bool query_dnsproxyd_stream(int fd, const char* name, size_t name_len, uint8_t* stage,
                             size_t stage_cap, size_t* out_len) {
+  // Android asks the local network (mDNS) only for names that end in ".local" (setMdnsFlag in its
+  // DnsResolver), so not for a Bonjour host's, which has the root's dot: "box.local.". A longer
+  // one, "www.corp.local.", keeps its dot: that is a company's DNS server's as a rule.
+  constexpr std::string_view kLocal = ".local.";
+  const std::string_view asked(name, name_len);
+  if (asked.ends_with(kLocal) && asked.find('.') == name_len - kLocal.size()) --name_len;
   char query[320];
   int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", static_cast<int>(name_len), name) + 1;
   if (n <= 0 || static_cast<size_t>(n) > sizeof query) return false;

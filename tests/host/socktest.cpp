@@ -3537,6 +3537,24 @@ int main() {
             memcmp(out_ips + 4, &sa4_2.sin_addr, 4) == 0);
     }
 
+    // A Bonjour host's name has the root's dot; Android tells an mDNS name by its end, ".local".
+    for (auto [name, asked] : {std::pair{"box.local.", "getaddrinfo box.local ^ 0 2 1 6 0"},
+                               {"box.local", "getaddrinfo box.local ^ 0 2 1 6 0"},
+                               {"www.corp.local.", "getaddrinfo www.corp.local. ^ 0 2 1 6 0"},
+                               {"local.", "getaddrinfo local. ^ 0 2 1 6 0"},
+                               {"idroid.run.", "getaddrinfo idroid.run. ^ 0 2 1 6 0"}}) {
+      int pair[2];
+      char got[64] = {};
+      uint8_t none[4];
+      size_t found = 0;
+      bool ok = socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0 && send(pair[1], "401", 4, 0) == 4 &&
+                !trap::query_dnsproxyd_stream(pair[0], name, strlen(name), none, sizeof none, &found) &&
+                recv(pair[1], got, sizeof got - 1, 0) > 0;
+      check("only a Bonjour host's name is asked of Android without its last dot", ok && !strcmp(got, asked));
+      close(pair[0]);
+      close(pair[1]);
+    }
+
     // Verify global IPv6 reachability probe never masks EBADF, ENOTSOCK, or EAFNOSUPPORT.
     memset(gmem + kAddr, 0, 28);
     gmem[kAddr] = 28;
