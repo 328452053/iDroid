@@ -264,13 +264,12 @@
     <string name="mac_bar_handle_desc">展開 Mac 控制列</string>
     <string name="settings_refresh">重新整理率</string>
     <string name="settings_refresh_auto">自動</string>
-    <string name="settings_refresh_auto_detail">自動：按此螢幕的重新整理率繪製</string>
+    <string name="settings_refresh_auto_detail">按此螢幕的重新整理率繪製</string>
     <string name="settings_refresh_60">60 Hz</string>
-    <string name="settings_refresh_60_detail">60 Hz：畫面更平穩，也更省電</string>
+    <string name="settings_refresh_60_detail">畫面更平穩，也更省電</string>
     <string name="settings_refresh_30">30 Hz（低配裝置）</string>
-    <string name="settings_refresh_30_detail">30 Hz：對較慢的處理器負擔最小</string>
+    <string name="settings_refresh_30_detail">對較慢的處理器負擔最小</string>
     <string name="settings_turnip_mode">Turnip GPU 模式</string>
-    <string name="settings_turnip_detail">%1$s · 下次啟動時生效</string>
     <string name="settings_turnip_safe">安全模式（禁用 UBWC）</string>
     <string name="settings_turnip_ubwc_hint">啟用 UBWC 和標誌提示</string>
     <string name="settings_turnip_ubwc">啟用 UBWC</string>

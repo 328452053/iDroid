@@ -74,6 +74,14 @@ some 3 MB larger. Both are debuggable, for `run-as`, and signed with `build/debu
 The "release" build runs one lint check: a call of one of Java's own classes that Android 8 does
 not have (`InputStream.readAllBytes()`) fails it, as it would fail on a phone (`app/lint.xml`).
 
+It also runs R8, which leaves out what the app does not use of its libraries (Compose is ten times
+the app's own code without it) and keeps every class and name of the app's own
+(`app/proguard.pro`), so a stack trace reads as the source does. Code that finds a class by its
+name in a library needs a rule there.
+
+The app's Java stays at the level of Java 8, which the tests that compile single files of it take.
+Kotlin and Java are both compiled to the class files of Java 11.
+
 The APK carries `ikernel` without its debug information. The symbols left in it name the
 functions of the host frames in a log (`host frame 0 0x…`); for their source lines, run
 `llvm-addr2line -Cfe` on the full file of the same build: `build/android/ikernel`, or for an

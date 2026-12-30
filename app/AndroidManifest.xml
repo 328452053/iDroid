@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- The package's name, its versions and the SDK levels are in app/build.gradle.kts. -->
 
     <uses-permission android:name="android.permission.CAMERA" />
@@ -100,6 +101,13 @@
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="@string/settings_title"
+            android:theme="@style/Theme.Idroid"
+            android:taskAffinity="dev.idroid.panel.settings"
+            android:screenOrientation="portrait" />
+        <activity
+            android:name=".DisplayActivity"
+            android:exported="false"
+            android:label="@string/settings_cat_display"
             android:theme="@style/Theme.Idroid"
             android:taskAffinity="dev.idroid.panel.settings"
             android:screenOrientation="portrait" />
@@ -224,6 +232,20 @@
             <intent-filter>
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
+        </provider>
+        <!-- AndroidX's own start-up, in every process of the app: only the profile installer is of
+             use here. The emoji one looks for a font in other apps, the lifecycle one is its part. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="dev.idroid.panel.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
+            <meta-data
+                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+                tools:node="remove" />
         </provider>
     </application>
 </manifest>

@@ -279,13 +279,12 @@
     <string name="settings_mac_touch_external">macOS가 외부 화면에 표시되는 동안에는 이 기기가 트랙패드로 동작합니다.</string>
     <string name="settings_refresh">화면 주사율</string>
     <string name="settings_refresh_auto">자동</string>
-    <string name="settings_refresh_auto_detail">자동: 이 화면의 주사율에 맞춰 최대한 빠르게 그립니다</string>
+    <string name="settings_refresh_auto_detail">이 화면의 주사율에 맞춰 최대한 빠르게 그립니다</string>
     <string name="settings_refresh_60">60Hz</string>
-    <string name="settings_refresh_60_detail">60Hz: 움직임이 더 일정하고 배터리를 덜 사용합니다</string>
+    <string name="settings_refresh_60_detail">움직임이 더 일정하고 배터리를 덜 사용합니다</string>
     <string name="settings_refresh_30">30Hz(저사양 기기)</string>
-    <string name="settings_refresh_30_detail">30Hz: 느린 프로세서의 부담이 가장 적습니다</string>
+    <string name="settings_refresh_30_detail">느린 프로세서의 부담이 가장 적습니다</string>
     <string name="settings_turnip_mode">Turnip GPU 모드</string>
-    <string name="settings_turnip_detail">%1$s</string>
     <string name="settings_turnip_safe">안전(UBWC 끔)</string>
     <string name="settings_turnip_ubwc_hint">UBWC 켬 + 플래그 힌트</string>
     <string name="settings_turnip_ubwc">UBWC 켬</string>
