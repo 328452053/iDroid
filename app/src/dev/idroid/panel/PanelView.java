@@ -410,6 +410,9 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 : device == Device.PHONE || mac ? PenState.Target.MOUSE : PenState.Target.NONE);
         penMouse = pen.mouse();
         pencil = pen.pencil();
+        // The panel takes focus to capture a mouse; with a keyboard attached Android would ring
+        // it with its default focus highlight, a line around iOS's picture.
+        if (Build.VERSION.SDK_INT >= 26) setDefaultFocusHighlightEnabled(false);
         int slop = ViewConfiguration.get(context).getScaledTouchSlop();
         remote = device == Device.TV
                 ? new TvRemote(slop, TvRemote.SURFACE_DP * getResources().getDisplayMetrics().density) : null;
