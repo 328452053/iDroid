@@ -1174,6 +1174,9 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
   char gpth[path::kMax];
   if (int e = copy_in_str(p, gpth, sizeof gpth)) return Sys::fail(e);
   char host_path[path::kMax];
+  // O_NOFOLLOW_ANY: no component of the path may be a link, the last one included, where
+  // XNU's namei answers ELOOP at the first link it would have to follow.
+  const bool no_links_anywhere = (dflags & d::O_NOFOLLOW_ANY_) != 0;
   bool follow = !(dflags & (d::O_NOFOLLOW_ | d::O_SYMLINK_));
   OpenById by_id;
   if (int e = by_id.find(gpth, sizeof gpth)) return Sys::fail(e);
@@ -1183,7 +1186,7 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
   if (by_id.name_len) {
     if (int e = by_id.hold(gpth, follow, object, below, host_object, stale)) return Sys::fail(e);
   }
-  if (int e = at_path_str(dirfd, gpth, follow, host_path)) {
+  if (int e = at_path_str(dirfd, gpth, follow, host_path, nullptr, nullptr, no_links_anywhere)) {
     if (by_id.name_len) by_id.named(gpth, host_object, stale);
     return Sys::fail(e);
   }
@@ -6074,14 +6077,22 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       const char* root = volume_root_path(fsid, ino);
       if (ino == 2 && !root) return Sys::fail(d::ENOENT_);
       char guest[path::kMax], local[path::kMax];
-      auto try_open = [&](const char* guest, int* err_out, bool* stale_out) -> int {
+      auto try_open = [&](const char* guest, int* err_out, bool* stale_out,
+                          bool* walked_link_out) -> int {
         *stale_out = false;
+        *walked_link_out = false;
         char name[path::kMax], host[path::kMax];
         strcpy(name, guest);
         // What the process's own root does not hold is not found.
-        if (int e = path::to_process_name(name) ? path::resolve(name, !(lflags & O_NOFOLLOW), host) : d::ENOENT_) {
+        if (int e = path::to_process_name(name)
+                        ? path::resolve(name, !(lflags & O_NOFOLLOW), host, nullptr, nullptr,
+                                        (dflags & d::O_NOFOLLOW_ANY_) != 0)
+                        : d::ENOENT_) {
           *err_out = e;
           *stale_out = (e == d::ENOENT_ || e == d::ENOTDIR_);
+          // ELOOP here is the resolver refusing a link it walked: the path itself is what
+          // changed, not only the name at its end.
+          *walked_link_out = e == d::ELOOP_;
           return -1;
         }
         auto path_stale = [&]() {
@@ -6139,19 +6150,37 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       int fd = -1;
       int err = d::ENOENT_;
       bool stale = true;
+      // A cached pathname whose ancestor has since become a link is as stale as one that is
+      // gone: the inode is looked up again below and every candidate is resolved with the same
+      // no_link_anywhere, so a link in the path it finds is still refused. The rejected path is
+      // not handed back as the hint it is looked up from - unless only its last component is a
+      // link, which leaves the directory it names intact: the file renamed inside that
+      // directory is still found from the hint, and the walk from the volume's root cannot
+      // reach it when it sits below the walk's depth limit.
+      bool link_rejected = false;
+      bool walked_link = false;
       const bool cached = !root && lookup_inode_path(fsid, ino, guest, sizeof guest);
       if (root) {
-        fd = try_open(root, &err, &stale);
+        fd = try_open(root, &err, &stale, &walked_link);
       } else if (cached) {
-        fd = try_open(guest, &err, &stale);
+        fd = try_open(guest, &err, &stale, &walked_link);
+        if (fd < 0 && err == d::ELOOP_) {
+          stale = true;
+          link_rejected = walked_link;
+        }
         if (fd < 0 && stale && lookup_local_inode_path(fsid, ino, local, sizeof local) &&
             strcmp(local, guest) != 0) {
-          fd = try_open(local, &err, &stale);
+          fd = try_open(local, &err, &stale, &walked_link);
+          if (fd < 0 && err == d::ELOOP_) {
+            stale = true;
+            link_rejected = link_rejected || walked_link;
+          }
         }
       }
       if (!root && fd < 0 && stale) {
-        if (find_inode_path(fsid, ino, guest, sizeof guest, cached ? guest : nullptr)) {
-          fd = try_open(guest, &err, &stale);
+        if (find_inode_path(fsid, ino, guest, sizeof guest,
+                            cached && !link_rejected ? guest : nullptr)) {
+          fd = try_open(guest, &err, &stale, &walked_link);
         } else {
           ILOG(kMissing, "openbyid_np dev %#x ino %llu: not seen", fsid, (unsigned long long)ino);
           err = d::ENOENT_;
