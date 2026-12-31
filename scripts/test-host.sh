@@ -29,6 +29,7 @@ PREBUILT_TESTS="
   displayreleasetest
   displayrelaytest
   statusmemtest
+  fsynctest
   gpuperftest
   iokittest
   isacompattest
@@ -186,6 +187,7 @@ HOST_TESTS="
   clonecuttest
   semopentest
   freadlinktest
+  fsynctest
   displayrefreshtest
   displaygatetest
   displayeventstest
@@ -420,6 +422,7 @@ if [ -x "$CXX" ]; then
   link_test clonecuttest   -Wl,--wrap=lseek,--wrap=ioctl tests/host/clonecuttest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
   link_test semopentest    tests/host/semopentest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
   link_test freadlinktest  tests/host/freadlinktest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/proc.o" "$OBJ/cred.o" "$OBJ/commpage.o"
+  link_syscall_test fsynctest -Wl,--wrap=fsync,--wrap=fdatasync
   link_test displayrefreshtest tests/host/displayrefreshtest.cpp
   link_test statusmemtest tests/host/statusmemtest.cpp
   link_test displaygatetest tests/host/displaygatetest.cpp

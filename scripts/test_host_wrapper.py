@@ -134,6 +134,7 @@ EXPECTED_HOST_ORDER = [
     "clonecuttest",
     "semopentest",
     "freadlinktest",
+    "fsynctest",
     "displayrefreshtest",
     "displaygatetest",
     "displayeventstest",

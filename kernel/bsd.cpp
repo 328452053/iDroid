@@ -2148,14 +2148,15 @@ Sys do_fcntl(const uint64_t* a) {
     case 51:   // F_FULLFSYNC
     case 85:   // F_BARRIERFSYNC
     case 101: { // F_SPECULATIVE_READ
-      // Hints about a file's own reading and writing: of a file only. XNU answers EBADF
-      // for a descriptor that is not open and for one that is no file's (a pipe, a socket).
-      // Regular-file read/cache hints translate to posix_fadvise; sync barriers are no-ops.
+      // Hints about a file's own reading and writing, and the two that write it out: of a
+      // file only. XNU answers EBADF for a descriptor that is not open and for one that is
+      // no file's (a pipe, a socket). Regular-file read/cache hints translate to posix_fadvise.
       struct stat st;
       if (fstat(fd, &st) != 0) return Sys::fail(d::EBADF_);
       if (S_ISSOCK(st.st_mode) || (S_ISFIFO(st.st_mode) && anonymous_pipe(fd))) return Sys::fail(d::EBADF_);
       // The two that name a range to read ahead are EINVAL of a directory, which has none.
       if ((cmd == 44 || cmd == 101) && S_ISDIR(st.st_mode)) return Sys::fail(d::EINVAL_);
+      if (cmd == 51 || cmd == 85) return file_sync(fd, cmd == 85);
       if (S_ISREG(st.st_mode)) {
         auto fadvise_willneed = [fd](uint64_t off, uint64_t n) {
           (void)posix_fadvise(fd, static_cast<off_t>(off), static_cast<off_t>(n),

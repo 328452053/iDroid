@@ -3232,6 +3232,23 @@ int sem_host_path(const char* nm, char* hp, size_t cap) {
 }
 }  // namespace
 
+Sys file_sync(int fd, bool data_only) {
+  struct stat st;
+  if (fstat(fd, &st)) return Sys::fail(d::EBADF_);
+  // A descriptor that is no file's (a pipe, a socket) has nothing to write out.
+  if (S_ISSOCK(st.st_mode) || (S_ISFIFO(st.st_mode) && is_anonymous_pipe(fd))) return Sys::fail(d::EINVAL_);
+  if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode)) return Sys::ok();
+  // The disk can take its time: a thread pool's worker lets the next one run meanwhile.
+  threads::BlockingGuard bg;
+  int r;
+  do r = data_only ? fdatasync(fd) : fsync(fd);
+  while (r != 0 && errno == EINTR);
+  // Anything else is answered as before: EINVAL and EROFS of a file system that has nothing to
+  // write, and EBADF of an O_EVTONLY descriptor, which is O_PATH here and not flushed by Linux.
+  if (r != 0 && (errno == EIO || errno == ENOSPC || errno == EDQUOT)) return Sys::fail(d::err(errno));
+  return Sys::ok();
+}
+
 // freadlink: the target of the link an O_SYMLINK descriptor holds. Validate the open
 // descriptor with fstat first so non-link descriptors return EINVAL (Linux readlinkat
 // with an empty path returns ENOENT on regular files) and read directly from the fd.
@@ -3701,17 +3718,9 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       }
       *out = host(ftruncate(static_cast<int>(a[0]), static_cast<off_t>(a[1])));
       return true;
-    // Same strategy as F_FULLFSYNC / F_BARRIERFSYNC in do_fcntl: keep SQLite and app
-    // installs from stalling on host block-device flushes during boot.
-    // A descriptor that is no file's (a pipe, a socket) has nothing to write out: EINVAL.
-    // fdatasync asks for less than fsync and is answered the same way.
-    case B_fsync: case B_fsync_nocancel: case B_fdatasync: {
-      struct stat st;
-      if (fstat(static_cast<int>(a[0]), &st)) *out = Sys::fail(d::EBADF_);
-      else if (S_ISSOCK(st.st_mode) || (S_ISFIFO(st.st_mode) && is_anonymous_pipe(static_cast<int>(a[0])))) *out = Sys::fail(d::EINVAL_);
-      else *out = Sys::ok();
+    case B_fsync: case B_fsync_nocancel: case B_fdatasync:
+      *out = file_sync(static_cast<int>(a[0]), n == B_fdatasync);
       return true;
-    }
     case B_sync: *out = Sys::ok(); return true;
     case B_chroot: {
       // XNU chroot(2): only the super-user may move the root, and the name must be a
