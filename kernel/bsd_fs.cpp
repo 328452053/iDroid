@@ -1372,7 +1372,12 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
     for (int b = 0; b < 6; ++b) {
       if (!(rd & (1u << b))) continue;
       switch (1u << b) {
-        case 0x1: o.put32(static_cast<uint32_t>(st.st_nlink)); break;
+        // LINKCOUNT: the hard links to the directory, which a volume without directory
+        // hard links answers with 1 (XNU's default, vfs_attrlist.c). st_nlink counts "."
+        // and each subdirectory's ".." too, so it is 2 or more, and above 1 a directory
+        // reads as a hard link: to XNU's vnode_hasmultipath, and to CarbonCore, which sets
+        // kFSNodeHardLinkMask.
+        case 0x1: o.put32(1); break;
         case 0x2: {
           uint32_t n = 0;
           if (DIR* dd = opendir(host_path)) {
