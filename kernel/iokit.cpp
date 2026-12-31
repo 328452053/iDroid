@@ -7980,9 +7980,16 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           return true;
         }
         std::vector<uint8_t> resp;
+        std::string unsupported_op;
         int32_t r = aks::ref_key_method(static_cast<int32_t>(scalars[0]),
-                                        reinterpret_cast<const uint8_t*>(inband.data()), inband.size(), resp);
+                                        reinterpret_cast<const uint8_t*>(inband.data()), inband.size(), resp,
+                                        aks::default_random, nullptr, &unsupported_op);
         if (r) {
+          // Which operation a client asked for and this model does not implement: the name,
+          // never the key material, so a refusal for an unimplemented operation says which.
+          if (!unsupported_op.empty())
+            ILOG(kMissing, "AppleKeyStore ref_key: operation \"%s\" is not modelled",
+                 aks::printable_op(unsupported_op).c_str());
           ILOG(kMissing, "AppleKeyStore ref_key -> %#x (in %zu)", r, inband.size());
           out.ret = r;
           return true;
