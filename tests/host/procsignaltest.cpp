@@ -40,6 +40,10 @@ bool copy_out(uint64_t dst, const void* src, size_t n) {
 }
 }  // namespace idroid::trap
 
+namespace idroid::mig {
+uint64_t task_limit_bytes() { return 3ull << 30; }
+}  // namespace idroid::mig
+
 namespace p = idroid::proc;
 static int calls;
 static pid_t target;
@@ -383,7 +387,36 @@ int main() {
     chk("non-root without entitlement -> EPERM",
         p::memorystatus_control(M::kCmdSetProcessIsManaged, 2, 0, 0, 0).err ==
             idroid::darwin::EPERM_);
+    // The memory limits: JavaScriptCore asks for its own and takes what is in the buffer if told 0.
+    int32_t limits[7];
+    auto get_limits = [&](int32_t pid, size_t size) {
+      std::fill(std::begin(limits), std::end(limits), -7);
+      return p::memorystatus_control(M::kCmdGetMemlimitProperties, pid, 0,
+                                     reinterpret_cast<uint64_t>(limits), size).err;
+    };
+    auto set_limits = [&](int32_t active, int32_t active_attr, int32_t inactive, int32_t inactive_attr) {
+      int32_t in[4] = {active, active_attr, inactive, inactive_attr};
+      return p::memorystatus_control(M::kCmdSetMemlimitProperties, 2, 0,
+                                     reinterpret_cast<uint64_t>(in), sizeof in).err;
+    };
+    auto limits_are = [&](int32_t active, int32_t active_attr, int32_t inactive, int32_t inactive_attr) {
+      return get_limits(2, 16) == 0 && limits[0] == active && limits[1] == active_attr &&
+             limits[2] == inactive && limits[3] == inactive_attr && limits[4] == -7;
+    };
+    chk("memory limits without entitlement -> EPERM",
+        get_limits(2, 16) == idroid::darwin::EPERM_ && limits[0] == -7);
     g_grant_memstat_entitlement = true;
+    chk("memory limits", limits_are(3072, 1, 3072, 1));
+    chk("memory limits, second form", get_limits(2, 24) == 0 && limits[0] == 3072 && limits[2] == 3072 &&
+                                          limits[4] == 0 && limits[5] == 0 && limits[6] == -7);
+    chk("memory limits, bad requests -> EINVAL",
+        get_limits(2, 12) == idroid::darwin::EINVAL_ && get_limits(0, 16) == idroid::darwin::EINVAL_ &&
+            limits[0] == -7);
+    chk("memory limits of nobody -> ESRCH", get_limits(77, 16) == idroid::darwin::ESRCH_);
+    chk("memory limits, bad buffer -> EFAULT",
+        p::memorystatus_control(M::kCmdGetMemlimitProperties, 2, 0, 8, 16).err == idroid::darwin::EFAULT_);
+    chk("memory limits that were set", set_limits(500, 0, 200, 1) == 0 && limits_are(500, 0, 200, 1));
+    chk("the system-wide limit stays fatal", set_limits(3072, 0, -1, 0) == 0 && limits_are(3072, 1, 3072, 1));
     chk("non-root with entitlement -> ok",
         p::memorystatus_control(M::kCmdGetProcessIsManaged, 2, 0, 0, 0).v0 == 1);
     g_grant_memstat_entitlement = false;
