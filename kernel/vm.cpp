@@ -322,7 +322,8 @@ void set_ro_cache_ranges(const Range* ranges, int nranges) {
 }
 
 void note_ro_cache_write(uint64_t addr, uint64_t len) {
-  if (overlaps_ro_cache(addr, len)) g_ro_dirty.store(true, std::memory_order_relaxed);
+  if (overlaps_ro_cache(addr, len) && !g_ro_dirty.exchange(true, std::memory_order_relaxed))
+    ILOG(kLoad, "shared cache written on at %#llx+%#llx", (unsigned long long)addr, (unsigned long long)len);
 }
 
 bool ro_cache_dirty() { return g_ro_dirty.load(std::memory_order_relaxed); }
