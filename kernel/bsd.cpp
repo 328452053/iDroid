@@ -1893,25 +1893,28 @@ Sys do_fcntl(const uint64_t* a) {
     case 51:   // F_FULLFSYNC
     case 85:   // F_BARRIERFSYNC
     case 101: { // F_SPECULATIVE_READ
-      // Hints about a file's own reading and writing: accepted and not acted on, but of a
-      // file only. XNU answers EBADF for a descriptor that is not open and for one that is
-      // no file's (a pipe, a socket).
+      // Hints about a file's own reading and writing: of a file only. XNU answers EBADF
+      // for a descriptor that is not open and for one that is no file's (a pipe, a socket).
+      // Regular-file read/cache hints translate to posix_fadvise; sync barriers are no-ops.
       struct stat st;
       if (fstat(fd, &st) != 0) return Sys::fail(d::EBADF_);
       if (S_ISSOCK(st.st_mode) || (S_ISFIFO(st.st_mode) && anonymous_pipe(fd))) return Sys::fail(d::EBADF_);
       // The two that name a range to read ahead are EINVAL of a directory, which has none.
       if ((cmd == 44 || cmd == 101) && S_ISDIR(st.st_mode)) return Sys::fail(d::EINVAL_);
       if (S_ISREG(st.st_mode)) {
+        auto fadvise_willneed = [fd](uint64_t off, uint64_t n) {
+          (void)posix_fadvise(fd, static_cast<off_t>(off), static_cast<off_t>(n),
+                              POSIX_FADV_WILLNEED);
+        };
         if (cmd == 44 && arg) {
           struct {
             int64_t ra_offset;
             int32_t ra_count;
           } ra{};
-          if (copy_in(&ra, arg, sizeof ra) && ra.ra_offset >= 0 && ra.ra_count > 0) {
-            const off_t count =
-                static_cast<off_t>(std::min<uint64_t>(static_cast<uint64_t>(ra.ra_count),
-                                                      readahead::kMaxGuestMadvWillneed));
-            (void)posix_fadvise(fd, static_cast<off_t>(ra.ra_offset), count, POSIX_FADV_WILLNEED);
+          if (copy_in(&ra, arg, sizeof ra)) {
+            readahead::advise_file_willneed_chunked(
+                ra.ra_offset, ra.ra_count, static_cast<int64_t>(st.st_size),
+                readahead::kMaxGuestMadvWillneed, fadvise_willneed);
           }
         } else if (cmd == 101 && arg) {
           struct {
@@ -1920,11 +1923,10 @@ Sys do_fcntl(const uint64_t* a) {
             int64_t fsr_offset;
             int64_t fsr_length;
           } sr{};
-          if (copy_in(&sr, arg, sizeof sr) && sr.fsr_offset >= 0 && sr.fsr_length > 0) {
-            const off_t count =
-                static_cast<off_t>(std::min<uint64_t>(static_cast<uint64_t>(sr.fsr_length),
-                                                      readahead::kMaxGuestMadvWillneed));
-            (void)posix_fadvise(fd, static_cast<off_t>(sr.fsr_offset), count, POSIX_FADV_WILLNEED);
+          if (copy_in(&sr, arg, sizeof sr)) {
+            readahead::advise_file_willneed_chunked(
+                sr.fsr_offset, sr.fsr_length, static_cast<int64_t>(st.st_size),
+                readahead::kMaxGuestMadvWillneed, fadvise_willneed);
           }
         } else if (cmd == 45) {
           (void)posix_fadvise(fd, 0, 0, arg ? POSIX_FADV_NORMAL : POSIX_FADV_RANDOM);
