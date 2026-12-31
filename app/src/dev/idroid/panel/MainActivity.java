@@ -706,6 +706,9 @@ public class MainActivity extends Activity {
         }
     }
 
+    // Android took this window's last touch away, wherever it was, and no key came since: a gesture.
+    private boolean touchTaken;
+
     /**
      * A back before Android 14, which says nothing of its gesture: the panel saw where the touch
      * that became it came down (PanelView.takenEdge). From the right edge it is Home, as on
@@ -725,7 +728,9 @@ public class MainActivity extends Activity {
             return;
         }
         if (mac || !panel.showsIos()) {
-            backWithoutGesture();
+            boolean swiped = touchTaken;
+            touchTaken = false;
+            if (swiped || macControls == null || !macControls.commandDelete()) backWithoutGesture();
             return;
         }
         int edge = panel.takenEdge();
@@ -780,6 +785,7 @@ public class MainActivity extends Activity {
                 new OnBackAnimationCallback() {
                     private boolean following;    // a gesture under way, which iOS takes
                     private boolean fromEdge;     // a gesture from an edge owned by iOS (taken or not)
+                    private boolean swiped;       // by a finger from an edge: no key's Back
                     private boolean homeGesture;  // right-edge swipe mapped to iOS's bottom-edge Home swipe
 
                     @Override
@@ -787,6 +793,8 @@ public class MainActivity extends Activity {
                         int swipeEdge = e.getSwipeEdge();
                         boolean left = swipeEdge == BackEvent.EDGE_LEFT;
                         boolean right = swipeEdge == BackEvent.EDGE_RIGHT;
+                        // A key's Back names an edge too, but no finger (0 or NaN).
+                        swiped = (left || right) && (e.getTouchX() > 0f || e.getTouchY() > 0f);
                         boolean rightForIos = right && rightEdgeForwardsToIos(MainActivity.this);
                         boolean rightForHome = right && !rightForIos && Device.current(MainActivity.this).ios();
                         fromEdge = !mac && !vision && (left || rightForIos || rightForHome);
@@ -815,15 +823,16 @@ public class MainActivity extends Activity {
                     @Override
                     public void onBackCancelled() {
                         if (following) panel.backEnd(false);
-                        following = fromEdge = homeGesture = false;
+                        following = fromEdge = homeGesture = swiped = false;
                     }
 
                     @Override
                     public void onBackInvoked() {
-                        boolean wasFollowing = following, wasFromEdge = fromEdge;
-                        following = fromEdge = homeGesture = false;
+                        boolean wasFollowing = following, wasFromEdge = fromEdge, wasSwiped = swiped;
+                        following = fromEdge = homeGesture = swiped = false;
                         if (wasFollowing) panel.backEnd(true);
                         // An edge swipe meant for iOS that iOS did not take is no Home either.
+                        else if (!wasSwiped && macControls != null && macControls.commandDelete()) return;
                         else if (!wasFromEdge || !panel.showsIos()) backWithoutGesture();
                     }
                 });
@@ -865,6 +874,10 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        // (Not by a gesture's Back, which before Android 13 comes here too, and backUnseen has yet to
+        // look. A keyboard's, which Android makes of Command-Delete, has that key's scan code.)
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0
+                && (e.getKeyCode() != KeyEvent.KEYCODE_BACK || e.getScanCode() != 0)) touchTaken = false;
         if (tv) {
             int code = e.getKeyCode();
             // Apple TV outputs fixed-level HDMI; let Android handle volume/mute keys from both
@@ -886,7 +899,10 @@ public class MainActivity extends Activity {
         // Before Android 13 back is a key (from 13 on, onCreate's callback has it), with nothing
         // of the gesture before its end.
         if (e.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-            if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) backUnseen();
+            if (e.getAction() == KeyEvent.ACTION_UP) {
+                if (e.isCanceled()) touchTaken = false;
+                else backUnseen();
+            }
             return true;
         }
         if (macControls != null && macControls.handleKeyEvent(e)) return true;
@@ -932,6 +948,8 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) touchTaken = false;
+        else if (e.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) touchTaken = true;
         if (!watch && !mac && e.isFromSource(android.view.InputDevice.SOURCE_TOUCHPAD) && gamepad.touch(e)) return true;
         boolean wakeAfter = macControls != null && macControls.onPhoneTouchBeforeDispatch(e);
         boolean handled = super.dispatchTouchEvent(e);
