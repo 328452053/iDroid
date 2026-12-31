@@ -3552,6 +3552,19 @@ int32_t ulock_waiter_leave(uint64_t addr) {
   return left;
 }
 
+// Whether the unfair lock at addr still has the word `value`, and that names no thread of this task.
+// The word is its holder's thread port, whose two low bits are the lock's flags.
+bool ulock_owner_gone(uint64_t addr, uint32_t value) {
+  const uint32_t owner = value | 3;
+  // A thread may have dropped the right to its own port, and hold the lock under that name yet.
+  if (ipc::kobject_key(owner, mig::Kobj::kThread) || live_thread_named(owner)) return false;
+  uint64_t now = 0;
+  if (idroid_guest_load_acq(reinterpret_cast<const void*>(addr), &now, 4) != 0 || static_cast<uint32_t>(now) != value)
+    return false;
+  logf("ikernel: the lock at %#llx is held by no thread (%#x)", static_cast<unsigned long long>(addr), value);
+  return true;
+}
+
 Sys do_ulock_wait(ThreadHost* th, uint32_t op, uint64_t addr, uint64_t value, uint64_t timeout_ns) {
   uint32_t type = op & 0xFF;
   bool shared = ulock_shared(type);
@@ -3609,12 +3622,24 @@ Sys do_ulock_wait(ThreadHost* th, uint32_t op, uint64_t addr, uint64_t value, ui
   if (did_futex) {
     threads::BlockingGuard bg;
     const int fop = shared ? FUTEX_WAIT : FUTEX_WAIT_PRIVATE;
-    long r = pthread_cancel::use_cancel_syscall()
-                 ? pthread_cancel::raw_or_cancel(SYS_futex, static_cast<long>(addr), fop,
-                                                 static_cast<long>(static_cast<uint32_t>(value)),
-                                                 reinterpret_cast<long>(tp), 0, 0)
-                 : syscall(SYS_futex, addr, fop, static_cast<uint32_t>(value), tp, 0, 0);
-    err = r < 0 ? errno : 0;
+    const auto wait = [&](const struct timespec* limit) {
+      long r = pthread_cancel::use_cancel_syscall()
+                   ? pthread_cancel::raw_or_cancel(SYS_futex, static_cast<long>(addr), fop,
+                                                   static_cast<long>(static_cast<uint32_t>(value)),
+                                                   reinterpret_cast<long>(limit), 0, 0)
+                   : syscall(SYS_futex, addr, fop, static_cast<uint32_t>(value), limit, 0, 0);
+      return r < 0 ? errno : 0;
+    };
+    if (type == 2 && !tp) {
+      // XNU answers EOWNERDEAD where the word names no thread of the task: the program ends ("os_unfair_lock
+      // is corrupt") and launchd starts it again, where it would wait here for ever, and with it whoever
+      // waits for its answer. The look takes the IPC lock, so only a wait that has lasted this long has one.
+      constexpr struct timespec kLook{1, 0};
+      err = wait(&kLook);
+      if (err == ETIMEDOUT) err = ulock_owner_gone(addr, static_cast<uint32_t>(value)) ? EOWNERDEAD : wait(nullptr);
+    } else {
+      err = wait(tp);
+    }
   }
   uint64_t left = type == 2 ? static_cast<uint64_t>(ulock_waiter_leave(addr)) : 1;
   if (err == ETIMEDOUT) return ulock_result(op, d::ETIMEDOUT_);
