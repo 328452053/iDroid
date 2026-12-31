@@ -659,6 +659,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         boolean now = c instanceof android.app.Activity && DesktopWindow.onDesktop((android.app.Activity) c);
         if (now == desktop) return false;
         desktop = now;
+        if (padDesktop()) {
+            // An iPad's desktop window has no zoom of its own (no button, two fingers are
+            // iPadOS's): the window is sized instead. A view magnified before comes back whole.
+            zooming = false;
+            synchronized (lock) {
+                zoom = 1f;
+                zoomX = zoomY = 0.5f;
+            }
+            draw();
+        }
+        refreshControls();
         return true;
     }
 
@@ -742,9 +753,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         draw();
     }
 
+    /**
+     * An iPad's desktop window, whose zoom is the window's size (HomeView's, whose zoom frames
+     * its picture, keeps it).
+     */
+    private boolean padDesktop() {
+        return desktop && zoomButton != null && !homeView;
+    }
+
     private void updateControls() {
         if (zoomButton != null) {
-            int visibility = !failed && showsIos() ? VISIBLE : INVISIBLE;
+            int visibility = !failed && showsIos() && !padDesktop() ? VISIBLE : INVISIBLE;
             if (zoomButton.getVisibility() != visibility) {
                 zoomButton.setVisibility(visibility);
                 // The SurfaceView left a hole across the whole window at startup.
@@ -3285,7 +3304,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             }
             return true;
         }
-        if (zoomButton != null && zoomTouch(e)) return true;
+        if (zoomButton != null && !padDesktop() && zoomTouch(e)) return true;
         trackScroll(e);
         if (menuBar != null && touchMode != MacTouchMode.TRACKPAD) {
             if (action == MotionEvent.ACTION_DOWN) {
