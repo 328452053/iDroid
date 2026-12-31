@@ -3035,6 +3035,7 @@ void open_after_fork(bool child) {
     g_fork_had_in_flight_cloexec = g_in_flight_cloexec_opens.exchange(0, std::memory_order_relaxed) > 0;
     for (int fd : g_pending_opens) close(fd);
     g_pending_opens.clear();
+    g_record_locked = false;  // a child has none of its parent's
     if (g_collector_fd >= 0) {
       close(g_collector_fd);
       g_collector_fd = -1;
