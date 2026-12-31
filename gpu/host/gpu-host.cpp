@@ -387,7 +387,6 @@ struct SurfaceBlock {
   bool making = true;                   // its SURFACE_PAGES is not answered yet
   bool releasing = false;               // its BLOCK_RELEASE is not answered yet
   bool idle = false;                    // 0 active holds, unshared, cached live until re-open/unheld/TTL
-  bool idle_short = false;              // currently counted in idle_short_surfaces_ (non-presented tier)
   bool presented = false;               // shown on the display (display swapchain: longer idle TTL)
   bool release_refused = false;         // an earlier BLOCK_RELEASE was refused; retry on context close
   bool unheld = false;                  // ikernel confirmed no guest holds the IOSurface anymore
@@ -4055,12 +4054,12 @@ class Host {
       store32(region_ + offset + kSurfaceClientsAt, 0);
       const auto now = std::chrono::steady_clock::now();
       b.release_refused = false;
-      const auto [prev_idle, prev_short] = enter_idle_locked(b, now);
+      const size_t prev_idle = enter_idle_locked(b, now);
       auto evict = collect_idle_evictions_locked(kMaxIdlePresentedBlocks, kMaxIdlePresentedBytes, now, true);
       hold.unlock();
       if (!evict.empty()) {
         enqueue_surface_releases(std::move(evict), /*allow_sync_fallback=*/false);
-      } else if (prev_idle == 0 || prev_short == 0) {
+      } else if (prev_idle == 0) {
         std::lock_guard<std::mutex> client_lock(lock_);
         surface_returns_changed_.notify_one();
       }
@@ -4137,50 +4136,43 @@ class Host {
     surface_release(context, surface, offset);
   }
 
-  std::pair<size_t, size_t> enter_idle_locked(SurfaceBlock& b,
-                                              std::chrono::steady_clock::time_point now) {
+  size_t enter_idle_locked(SurfaceBlock& b, std::chrono::steady_clock::time_point now) {
     b.idle = true;
-    b.idle_short = !b.presented;
     b.idle_since = now;
-    const size_t prev_idle = idle_surfaces_.fetch_add(1, std::memory_order_release);
-    const size_t prev_short =
-        b.idle_short ? idle_short_surfaces_.fetch_add(1, std::memory_order_release) : 1;
-    return {prev_idle, prev_short};
+    return idle_surfaces_.fetch_add(1, std::memory_order_release);
   }
 
   void clear_idle_locked(SurfaceBlock& b) {
     if (!b.idle) return;
     b.idle = false;
     idle_surfaces_.fetch_sub(1, std::memory_order_relaxed);
-    if (b.idle_short) {
-      b.idle_short = false;
-      idle_short_surfaces_.fetch_sub(1, std::memory_order_relaxed);
-    }
   }
 
   // Called with surface_lock_ held when a surface is presented for the first time.
-  // Promotes an already-idle block from the short tier to the presented tier without
-  // leaking idle_short_surfaces_, and collects any presented-tier overflow for off-lock eviction.
+  // Promotes an already-idle block to the presented tier and collects any
+  // presented-tier overflow for off-lock eviction.
   void mark_surface_presented_locked(SurfaceBlock& b, std::vector<SurfaceReturn>* evict) {
     if (b.presented) return;
     b.presented = true;
-    if (b.idle) {
-      if (b.idle_short) {
-        b.idle_short = false;
-        idle_short_surfaces_.fetch_sub(1, std::memory_order_relaxed);
-      }
-      if (evict) {
-        *evict = collect_idle_evictions_locked(kMaxIdlePresentedBlocks, kMaxIdlePresentedBytes,
-                                               std::chrono::steady_clock::now(), true);
-      }
+    if (b.idle && evict) {
+      *evict = collect_idle_evictions_locked(kMaxIdlePresentedBlocks, kMaxIdlePresentedBytes,
+                                             std::chrono::steady_clock::now(), true);
     }
+  }
+
+  // Keeps the original 56 MiB non-presented idle cap on <= 6.5 GiB phones while letting
+  // larger devices keep multi-tile app layers warm.
+  static constexpr uint64_t idle_other_bytes_for_ram(uint64_t total_bytes) {
+    return (total_bytes > 0 && total_bytes <= kLowRamBytes) ? kLowRamIdleOtherBytes
+                                                            : kMaxIdleOtherBytes;
   }
 
   // Called with surface_lock_ held. Marks idle blocks that are unheld, TTL-expired, or
   // past their tier's block/byte cap as `releasing` and returns them for off-lock release.
-  // Display-presented surfaces stay warm longer (preventing swapchain thrash), while
-  // non-presented surfaces get only a short grace window to catch kSurfacePoll/UNHELD
-  // without holding onto Vulkan pool memory.
+  // Display-presented surfaces stay warm longest (preventing swapchain thrash). Non-presented
+  // surfaces (WebKit/CoreAnimation tiles, app layers) also stay warm briefly while live so
+  // multi-tile apps do not ping-pong through writeback downloads and CPU fills, while
+  // destroyed surfaces still release immediately without writeback on kSurfacePoll/UNHELD.
   std::vector<SurfaceReturn> collect_idle_evictions_locked(size_t max_presented_blocks,
                                                            uint64_t max_presented_bytes,
                                                            std::chrono::steady_clock::time_point now,
@@ -4193,7 +4185,7 @@ class Host {
     std::vector<Candidate> keep_pres, keep_other;
     uint64_t pres_bytes = 0, other_bytes = 0;
     const size_t max_other_blocks = max_presented_blocks ? kMaxIdleOtherBlocks : 0;
-    const uint64_t max_other_bytes = max_presented_bytes ? kMaxIdleOtherBytes : 0;
+    const uint64_t max_other_bytes = max_presented_bytes ? idle_other_bytes_ : 0;
     for (auto& [id, b] : surfaces_) {
       if (!b.idle || b.making || b.releasing) continue;
       const auto ttl = b.presented ? kIdlePresentedTtl : kIdleOtherTtl;
@@ -4298,16 +4290,10 @@ class Host {
       {
         std::unique_lock<std::mutex> hold(lock_);
         if (surface_returns_.empty() && !idle_evict_pending_.load(std::memory_order_acquire)) {
-          if (idle_short_surfaces_.load(std::memory_order_acquire) > 0) {
-            surface_returns_changed_.wait_for(hold, std::chrono::milliseconds(25), [&] {
-              return !surface_returns_.empty() ||
-                     idle_evict_pending_.load(std::memory_order_acquire);
-            });
-          } else if (idle_surfaces_.load(std::memory_order_acquire) > 0) {
+          if (idle_surfaces_.load(std::memory_order_acquire) > 0) {
             surface_returns_changed_.wait_for(hold, std::chrono::milliseconds(500), [&] {
               return !surface_returns_.empty() ||
-                     idle_evict_pending_.load(std::memory_order_acquire) ||
-                     idle_short_surfaces_.load(std::memory_order_acquire) > 0;
+                     idle_evict_pending_.load(std::memory_order_acquire);
             });
           } else {
             surface_returns_changed_.wait(hold, [&] {
@@ -5590,14 +5576,23 @@ class Host {
   static constexpr size_t kMaxIdlePresentedBlocks = 6;
   static constexpr uint64_t kMaxIdlePresentedBytes = 80ull << 20;
   static constexpr auto kIdlePresentedTtl = std::chrono::seconds(3);
-  static constexpr size_t kMaxIdleOtherBlocks = 4;
-  static constexpr uint64_t kMaxIdleOtherBytes = 56ull << 20;
-  static constexpr auto kIdleOtherTtl = std::chrono::milliseconds(50);
+  static constexpr size_t kMaxIdleOtherBlocks = 32;
+  static constexpr uint64_t kLowRamIdleOtherBytes = 56ull << 20;
+  static constexpr uint64_t kMaxIdleOtherBytes = 128ull << 20;
+  static constexpr uint64_t kLowRamBytes = DisplayOut::kLowRamBytes;
+  static constexpr auto kIdleOtherTtl = std::chrono::seconds(2);
+  static uint64_t idle_other_bytes() {
+    const long pages = sysconf(_SC_PHYS_PAGES);
+    const long page_size = sysconf(_SC_PAGESIZE);
+    if (pages > 0 && page_size > 0)
+      return idle_other_bytes_for_ram(static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size));
+    return kMaxIdleOtherBytes;
+  }
+  uint64_t idle_other_bytes_ = idle_other_bytes();
   std::thread surface_worker_;
   std::deque<SurfaceReturn> surface_returns_;  // under lock_
   std::condition_variable surface_returns_changed_;
   std::atomic<size_t> idle_surfaces_{0};
-  std::atomic<size_t> idle_short_surfaces_{0};
   std::atomic<bool> idle_evict_pending_{false};
   uint64_t surface_serials_ = 0;
   uint64_t surface_polls_ = 0, surface_checks_ = 0, surface_deferred_ = 0;
