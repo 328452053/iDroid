@@ -1225,6 +1225,23 @@ void stat_volume(const char* host, d::stat64_* st, bool real = false) {
   }
 }
 
+}  // namespace
+
+d::stat64_ stat_of_file(const char* host_path, struct stat st, int fd, bool follow) {
+  d::stat64_ dst{};
+  d::apply_guest_mode(st, host_path, fd, follow);
+  d::sealed_volume_times(host_path, st);
+  d::stat_from_linux(st, &dst);
+  dst.flags = d::get_guest_flags(host_path, fd, follow);
+  if (int64_t sec, nsec; (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) &&
+                         d::get_guest_crtime(host_path, fd, follow, &sec, &nsec))
+    dst.birthtime = {sec, nsec};
+  stat_volume(host_path, &dst);
+  return dst;
+}
+
+namespace {
+
 // fstatat's AT_REALDEV: the answer at `out` with the volume the file is on (macOS joins two).
 Sys stat_real_volume(Sys r, const char* host, uint64_t out) {
   d::stat64_ st;
@@ -1264,14 +1281,7 @@ Sys do_stat(const char* host_path, bool follow, uint64_t out, const struct stat*
     return copy_out(out, &dst, sizeof dst) ? Sys::ok() : Sys::fail(d::EFAULT_);
   }
   if (r != 0) return Sys::fail(d::err(errno));
-  d::apply_guest_mode(st, host_path, -1, follow);
-  d::sealed_volume_times(host_path, st);
-  d::stat_from_linux(st, &dst);
-  dst.flags = d::get_guest_flags(host_path, -1, follow);
-  if (int64_t sec, nsec; (S_ISREG(st.st_mode) || S_ISDIR(st.st_mode)) &&
-                         d::get_guest_crtime(host_path, -1, follow, &sec, &nsec))
-    dst.birthtime = {sec, nsec};
-  stat_volume(host_path, &dst);
+  dst = stat_of_file(host_path, st, -1, follow);
   return copy_out(out, &dst, sizeof dst) ? Sys::ok() : Sys::fail(d::EFAULT_);
 }
 
