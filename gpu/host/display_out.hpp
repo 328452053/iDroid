@@ -787,7 +787,8 @@ class DisplayOut {
   // One transport per connection. A disconnect retires held images on either path.
   void link_loop(pid_t parent) {
     pthread_setname_np(pthread_self(), "display-link");
-    const char* name = getenv(IDROID_COMPANION_DISPLAY_ENV) ? IDROID_COMPANION_DISPLAY_NAME : IDROID_DISPLAY_LINK_NAME;
+    char name[64];
+    if (idroid_display_socket_name(name, sizeof name, getenv(IDROID_COMPANION_DISPLAY_ENV) != nullptr) == 0) return;
     for (;;) {
       auto link = display_socket::connect_parent(parent, name);
       if (link.retry) {
