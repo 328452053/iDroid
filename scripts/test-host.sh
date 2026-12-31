@@ -223,6 +223,7 @@ HOST_TESTS="
   writenofollowtest
   disknodeopentest
   openbyidtest
+  taskporttest
 "
 
 have_prebuilt_tests() {
@@ -349,6 +350,7 @@ if [ -x "$CXX" ]; then
   link_test machotest      tests/host/machotest.cpp
   link_test loaderheadertest tests/host/loaderheadertest.cpp
   link_test msgtest        tests/host/msgtest.cpp "$OBJ/ipc.o" "$OBJ/shm.o" "$OBJ/counter.o"
+  link_test taskporttest   tests/host/taskporttest.cpp "$OBJ/mach.o" "$OBJ/ipc.o" "$OBJ/mig.o" "$OBJ/cred.o" "$OBJ/vm.o" "$OBJ/memobj.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test psettest       tests/host/psettest.cpp "$OBJ/ipc.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test kcdatatest     tests/host/kcdatatest.cpp "$OBJ/kcdata.o" "$OBJ/ipc.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test memobjtest     -DIDROID_MEMOBJ_REAL_VM -Wl,--wrap=mmap,--wrap=fallocate,--wrap=process_vm_readv,--wrap=_ZN6idroid2vm10write_heldEm tests/host/memobjtest.cpp "$OBJ/memobj.o" "$OBJ/vm.o" "$OBJ/shm.o" "$OBJ/counter.o"
@@ -993,6 +995,13 @@ fi
 if [ "$TARGET" = local ] && [ ! -x build/host/procstatparsetest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
     tests/host/procstatparsetest.cpp -o build/host/procstatparsetest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/taskporttest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/host/taskporttest.cpp kernel/mach.cpp kernel/ipc.cpp kernel/mig.cpp kernel/cred.cpp \
+    kernel/vm.cpp kernel/memobj.cpp kernel/shm.cpp kernel/counter.cpp \
+    -o build/host/taskporttest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/bsdlocktest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
