@@ -383,8 +383,13 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   into touches; iOS handles the pointer and clicks.
 - **Stylus.** What an Android stylus means is decided in one place, `PenState` (plain Java,
   `tests/android/PenStateTest.java`); `PanelView` feeds it the pen's samples and carries out
-  what it says. Nothing in it is particular to one brand of pen: it reads Android's stylus
-  tool types, buttons and axes. On the iPad the pen is an Apple Pencil: `PanelLink.stylus`
+  what it says. It reads Android's stylus tool types, buttons (including Android 14+
+  `KEYCODE_STYLUS_BUTTON_*` key events) and axes, and on the iPad `MainActivity` also listens
+  while foregrounded for OPLUS/OnePlus `com.oplus.ipemanager` click broadcasts
+  (`PENCIL_DOUBLE_CLICK` / `PENCIL_SINGLE_CLICK`, gated by the normal-level
+  `com.oplus.ipemanager.permission.receiver.DOUBLE_CLICK` permission) because OnePlus Stylo
+  side buttons are not delivered as standard Android `MotionEvent` or `KeyEvent` button events.
+  On the iPad the pen is an Apple Pencil: `PanelLink.stylus`
   samples (pressure, tilt, azimuth, hovering, eraser) become the panel's stylus digitizer
   events, and a click of the pen's button is the Pencil's double-tap: stylus phase 7, which
   ikernel sends from the Pencil's service as a generic gesture tap (`pencil_tap_from_host`,
