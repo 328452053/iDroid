@@ -224,6 +224,7 @@ jobs:
             tests/host/PackageBootstrapTest.java tests/android/PackageDownloadTest.java \
             app/src/dev/idroid/panel/PosterCache.java tests/android/PosterCacheTest.java \
             app/src/dev/idroid/panel/IconCache.java tests/android/IconCacheTest.java \
+            app/src/dev/idroid/panel/ByteSize.java tests/android/ByteSizeTest.java \
             app/src/dev/idroid/panel/MacDesktop.java tests/android/MacDesktopTest.java \
             app/src/dev/idroid/panel/ScrollPacing.java tests/android/ScrollPacingTest.java \
             app/src/dev/idroid/panel/TouchpadScroll.java tests/android/TouchpadScrollTest.java \
@@ -288,7 +289,7 @@ jobs:
             app/src/dev/idroid/panel/LockScreen.java tests/android/LockScreenTest.java \
             app/src/dev/idroid/panel/ColorTransformState.java tests/android/ColorTransformStateTest.java \
             app/src/dev/idroid/panel/CellularMapping.java tests/android/CellularMappingTest.java
-          for cls in PackageBootstrapTest PackageDownloadTest PhoneDisplayTest DeviceTierTest AudioCatchUpTest DesktopShapeTest PosterCacheTest IconCacheTest MacDesktopTest ScrollPacingTest TouchpadScrollTest MacKeyMapTest \
+          for cls in PackageBootstrapTest PackageDownloadTest PhoneDisplayTest DeviceTierTest AudioCatchUpTest DesktopShapeTest PosterCacheTest IconCacheTest ByteSizeTest MacDesktopTest ScrollPacingTest TouchpadScrollTest MacKeyMapTest \
                      AudioIdlePolicyTest AudioReconnectPolicyTest AlarmPairTest CountdownPairTest StopwatchPairTest \
                      ExternalTrackpadTest ExternalTouchTest AvcProtocolTest BluetoothDiscoveryTest BluetoothAttributesTest \
                      BluetoothSinkTest BluetoothHandoffTest TorchLinkTest FirmwareChunkLogTest \
