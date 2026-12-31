@@ -2049,8 +2049,27 @@ void write_corevideo_alignment() {
     if (got == n && memcmp(have, plist, n) == 0) return;
   }
   mkdir(dir, 0755);
-  int fd = ::open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+  // A guest owns this name as much as any other under the root: with O_TRUNC and no
+  // O_NOFOLLOW a link planted there made the kernel overwrite whatever it pointed at,
+  // which can be a host path outside the root. Write a fresh regular file or nothing.
+  int fd = ::open(fresh, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
   bool ok = fd >= 0;
+  if (!ok) logf("ikernel: CoreVideo preferences %s: not written (%s)", fresh, strerror(errno));
+  if (ok) {
+    struct stat st;
+    ok = fstat(fd, &st) == 0;
+    if (!ok) {
+      logf("ikernel: CoreVideo preferences %s: not written (%s)", fresh, strerror(errno));
+    } else if (!S_ISREG(st.st_mode)) {
+      // The staging entry is removed below with the rest of a failed write.
+      logf("ikernel: CoreVideo preferences %s: not a regular file, refused", fresh);
+      ok = false;
+    }
+    if (!ok) {
+      ::close(fd);
+      fd = -1;
+    }
+  }
   size_t off = 0;
   while (ok && off < static_cast<size_t>(n)) {
     ssize_t w = write(fd, plist + off, static_cast<size_t>(n) - off);

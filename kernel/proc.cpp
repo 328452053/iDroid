@@ -1405,6 +1405,55 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
 static void set_assumed_identity(const Cred& cr);
 static void clear_assumed_identity();
 
+// Writes the marker this boot's HomeReady reads and consumes to know why SpringBoard was put in
+// safe mode: how many times it crashed with tweaks, whether the culprit is exact, and the
+// culprit's path. A later boot clears any marker left over before it starts a fresh system.
+void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
+  char dir_hp[path::kMax], part_hp[path::kMax], final_hp[path::kMax];
+  if (path::resolve("/private/var/idroid", true, dir_hp) == 0) mkdir(dir_hp, 0755);
+  if (path::resolve("/private/var/idroid/safe-mode.txt.part", false, part_hp) != 0 ||
+      path::resolve("/private/var/idroid/safe-mode.txt", false, final_hp) != 0) {
+    return;
+  }
+  // The name is under the guest's root and a guest can put a link there: open the file
+  // itself, never what it points at, and write only to a regular file.
+  int sfd = open(part_hp, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+  if (sfd < 0) {
+    // A link planted at the name, or a file this daemon may not write: the marker is not
+    // written, and the log says why this boot has none to read.
+    logf("ikernel: safe-mode marker %s: not written (%s)", part_hp, strerror(errno));
+    return;
+  }
+  struct stat st{};
+  if (fstat(sfd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    logf("ikernel: safe-mode marker %s: not a regular file, left as it is", part_hp);
+    close(sfd);
+    return;
+  }
+  char msg[384];
+  int n = snprintf(msg, sizeof msg, "crashes=%u\nexact=%d\nculprit=%s\n", crashes, exact ? 1 : 0,
+                   culprit && culprit[0] ? culprit : "unknown");
+  bool ok = n > 0;
+  size_t total = ok ? std::min<size_t>(static_cast<size_t>(n), sizeof msg - 1) : 0;
+  size_t off = 0;
+  while (ok && off < total) {
+    ssize_t w = write(sfd, msg + off, total - off);
+    if (w < 0) {
+      if (errno == EINTR) continue;
+      ok = false;
+      break;
+    }
+    if (w == 0) {
+      ok = false;
+      break;
+    }
+    off += static_cast<size_t>(w);
+  }
+  if (close(sfd) != 0) ok = false;
+  if (ok) rename(part_hp, final_hp);
+  else unlink(part_hp);
+}
+
 // Replaces this process's guest image with `path_in` and enters dyld. When `notify_exec` is
 // true (execve / POSIX_SPAWN_SETEXEC), NOTE_EXEC is published atomically with the new dyld
 // info so observers never see stale pre-exec or cleared state. own_responsibility: see
@@ -1558,36 +1607,7 @@ static void clear_assumed_identity();
         }
         logf("ikernel: SpringBoard crashed %u times with tweaks (culprit: %s); booting SpringBoard in safe mode",
              crashes, culprit[0] ? culprit : "unknown");
-        char dir_hp[path::kMax], part_hp[path::kMax], final_hp[path::kMax];
-        if (path::resolve("/private/var/idroid", true, dir_hp) == 0) mkdir(dir_hp, 0755);
-        if (path::resolve("/private/var/idroid/safe-mode.txt.part", false, part_hp) == 0 &&
-            path::resolve("/private/var/idroid/safe-mode.txt", false, final_hp) == 0) {
-          int sfd = open(part_hp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-          if (sfd >= 0) {
-            char msg[384];
-            int n = snprintf(msg, sizeof msg, "crashes=%u\nexact=%d\nculprit=%s\n",
-                             crashes, exact ? 1 : 0, culprit[0] ? culprit : "unknown");
-            bool ok = n > 0;
-            size_t total = ok ? std::min<size_t>(static_cast<size_t>(n), sizeof msg - 1) : 0;
-            size_t off = 0;
-            while (ok && off < total) {
-              ssize_t w = write(sfd, msg + off, total - off);
-              if (w < 0) {
-                if (errno == EINTR) continue;
-                ok = false;
-                break;
-              }
-              if (w == 0) {
-                ok = false;
-                break;
-              }
-              off += static_cast<size_t>(w);
-            }
-            if (close(sfd) != 0) ok = false;
-            if (ok) rename(part_hp, final_hp);
-            else unlink(part_hp);
-          }
-        }
+        write_safe_mode_marker(culprit, exact, crashes);
       }
     }
 
