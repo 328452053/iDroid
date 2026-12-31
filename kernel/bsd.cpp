@@ -1466,16 +1466,7 @@ int access_guest(const char* host_path, int mode, bool use_effective) {
   const proc::Cred& cr = proc::cred();
   const uint32_t uid = use_effective ? cr.euid : cr.ruid;
   const uint32_t gid = use_effective ? cr.egid : cr.rgid;
-  if (uid == 0) {
-    if ((mode & X_OK) && !S_ISDIR(st.st_mode) && !(st.st_mode & 0111)) return d::EACCES_;
-    return 0;
-  }
-  const int shift = st.st_uid == uid ? 6 : proc::in_group(cr, st.st_gid, gid) ? 3 : 0;
-  const uint32_t bits = (static_cast<uint32_t>(st.st_mode) >> shift) & 7;
-  if ((mode & R_OK) && !(bits & 4)) return d::EACCES_;
-  if ((mode & W_OK) && !(bits & 2)) return d::EACCES_;
-  if ((mode & X_OK) && !(bits & 1)) return d::EACCES_;
-  return 0;
+  return (mode & ~proc::granted_access(cr, uid, gid, st)) ? d::EACCES_ : 0;
 }
 
 // Match ATTR_CMN_FILEID on each mount, including a root found by openbyid_np.
