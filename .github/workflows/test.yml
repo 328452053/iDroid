@@ -274,6 +274,7 @@ jobs:
             app/src/dev/idroid/panel/CameraMetering.java tests/android/CameraMeteringTest.java \
             app/src/dev/idroid/panel/CameraFlash.java tests/android/CameraFlashTest.java \
             app/src/dev/idroid/panel/ExitSummary.java tests/android/ExitSummaryTest.java \
+            app/src/dev/idroid/panel/LogTail.java tests/host/LogTailTest.java \
             app/src/dev/idroid/panel/HapticDetector.java tests/android/HapticDetectorTest.java \
             app/src/dev/idroid/panel/RichTapWorker.java tests/android/RichTapWorkerTest.java \
             app/src/dev/idroid/panel/NetworkReport.java tests/android/NetworkReportTest.java \
@@ -299,7 +300,8 @@ jobs:
                      CameraSelectionTest CameraLensGeometryTest CameraFlashTest \
                      PenStateTest \
                      BootStatsTest GpuCacheKeyTest LocalSocketInputTest BootWaitTest CameraYuvTest CameraMeteringTest ExitSummaryTest HapticDetectorTest RichTapWorkerTest NetworkReportTest \
-                     UpdateSiteTest UpdateFeedTest UpdateVersionTest NetworkSummaryTest ThermalSnapshotTest MacKeyMapCharTest PhantomGuideTest BatteryPromptTest LockScreenTest ColorTransformStateTest CellularMappingTest BluetoothSbcTest BluetoothRfcommTest PinTest AndroidFolderStreamTest; do
+                     UpdateSiteTest UpdateFeedTest UpdateVersionTest NetworkSummaryTest ThermalSnapshotTest MacKeyMapCharTest PhantomGuideTest BatteryPromptTest LockScreenTest ColorTransformStateTest CellularMappingTest BluetoothSbcTest BluetoothRfcommTest PinTest AndroidFolderStreamTest \
+                     LogTailTest; do
             java -cp build/host/java-classes "dev.idroid.panel.$cls"
           done
           # Against small stand-ins for Android's classes, which are kept out of the other tests.
