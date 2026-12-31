@@ -783,10 +783,10 @@ responder chooses its source per datagram.
 
 The app also restores the phone's CarPlay launch jobs through
 `fwprep job -carplay`. If that fails, CarPlay stays off for that boot. The display's encoder does not depend on it: on any
-iPhone boot the kernel exposes `/dev/idroid-carplay-encoder` to `airplayd`
+iPhone or iPad boot the kernel exposes `/dev/idroid-carplay-encoder` to `airplayd`
 and the `H264H7.videoencoder` plug-in registers `ftvc` there, which screen
-mirroring uses too when `airplayd` encodes H.264 itself. The phone's separate
-HEVC mirroring and camera paths continue to use their existing devices.
+mirroring uses too when `airplayd` encodes H.264 itself. The iPhone's separate
+HEVC mirroring and the camera paths continue to use their existing devices.
 
 #### Low energy discovery
 
