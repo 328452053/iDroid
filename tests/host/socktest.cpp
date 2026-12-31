@@ -25,6 +25,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/time.h>
 #include <sys/uio.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -32,14 +33,17 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <mutex>
 #include <thread>
 #include <cstring>
 #include <initializer_list>
 #include <string>
-#include <thread>
 #include <vector>
 
 #include "../../kernel/gen/trap_names.inc"
@@ -3705,6 +3709,185 @@ int main() {
       check("only a Bonjour host's name is asked of Android without its last dot", ok && !strcmp(got, asked));
       close(pair[0]);
       close(pair[1]);
+    }
+
+    // query_dnsproxyd_stream must keep shared monotonic deadlines across EINTR and fragmented
+    // replies, and restore pre-existing socket timeouts so reused descriptors keep their limits.
+    {
+      static volatile sig_atomic_t dns_alarms;
+      dns_alarms = 0;
+      struct sigaction prev_sa{}, sa{};
+      sa.sa_handler = [](int) { dns_alarms = dns_alarms + 1; };
+      const bool have_sa = sigaction(SIGALRM, &sa, &prev_sa) == 0;
+      auto set_alarm = [](int ms) {
+        itimerval it{};
+        it.it_value.tv_usec = ms * 1000;
+        it.it_interval.tv_usec = ms * 1000;
+        setitimer(ITIMER_REAL, &it, nullptr);
+      };
+      auto mono_ms = []() -> int64_t {
+        timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return static_cast<int64_t>(ts.tv_sec) * 1000LL + ts.tv_nsec / 1'000'000LL;
+      };
+      auto make_answer = [](const char* ip, uint8_t* out, size_t* out_len) {
+        size_t wlen = 0;
+        auto put = [&](const void* p, size_t n) {
+          memcpy(out + wlen, p, n);
+          wlen += n;
+        };
+        auto put_be32 = [&](uint32_t v) {
+          uint32_t be = htonl(v);
+          put(&be, 4);
+        };
+        put("222", 4);
+        sockaddr_in sa4{};
+        sa4.sin_family = AF_INET;
+        inet_pton(AF_INET, ip, &sa4.sin_addr);
+        put_be32(1);
+        put_be32(0); put_be32(AF_INET); put_be32(SOCK_STREAM); put_be32(IPPROTO_TCP);
+        put_be32(sizeof sa4);
+        put(&sa4, sizeof sa4);
+        put_be32(0);
+        put_be32(0);
+        *out_len = wlen;
+      };
+
+      int pair[2];
+      // 1. Fragmented reply survives repeated EINTR.
+      if (have_sa && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) == 0) {
+        uint8_t ans[128] = {};
+        size_t alen = 0;
+        make_answer("198.51.100.7", ans, &alen);
+        const timeval tv{1, 0};
+        setsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        std::thread srv([&] {
+          char qbuf[256];
+          (void)recv(pair[1], qbuf, sizeof qbuf, 0);
+          for (size_t pos = 0; pos < alen; pos += 4) {
+            usleep(12000);
+            size_t chunk = std::min<size_t>(4, alen - pos);
+            if (send(pair[1], ans + pos, chunk, MSG_NOSIGNAL) <= 0) break;
+          }
+        });
+        dns_alarms = 0;
+        set_alarm(10);
+        uint8_t out_ips[16] = {};
+        size_t out_bytes = 0;
+        bool qok = trap::query_dnsproxyd_stream(pair[0], "example.com", 11, out_ips, sizeof out_ips, &out_bytes);
+        set_alarm(0);
+        srv.join();
+        in_addr want{};
+        inet_pton(AF_INET, "198.51.100.7", &want);
+        check("dnsproxyd fragmented reply survives EINTR",
+              qok && out_bytes == 4 && memcmp(out_ips, &want, 4) == 0 && dns_alarms > 0);
+        close(pair[0]);
+        close(pair[1]);
+      }
+
+      // 2. Repeated EINTR on a silent dnsproxyd still stops at the 200 ms deadline.
+      if (have_sa && socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) == 0) {
+        const timeval tv{0, 200000};
+        setsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        std::mutex mu;
+        std::condition_variable cv;
+        bool done = false;
+        std::thread wd([&] {
+          std::unique_lock<std::mutex> lk(mu);
+          if (!cv.wait_for(lk, std::chrono::milliseconds(800), [&] { return done; }))
+            shutdown(pair[1], SHUT_RDWR);
+        });
+        dns_alarms = 0;
+        const int64_t t0 = mono_ms();
+        set_alarm(10);
+        uint8_t out_ips[16] = {};
+        size_t out_bytes = 0;
+        bool qok = trap::query_dnsproxyd_stream(pair[0], "example.com", 11, out_ips, sizeof out_ips, &out_bytes);
+        set_alarm(0);
+        const int64_t elapsed = mono_ms() - t0;
+        { std::lock_guard<std::mutex> lk(mu); done = true; }
+        cv.notify_one();
+        wd.join();
+        check("dnsproxyd EINTR silence honors deadline",
+              !qok && out_bytes == 0 && dns_alarms > 0 && elapsed >= 150 && elapsed < 750);
+        close(pair[0]);
+        close(pair[1]);
+      }
+
+      // 3. Partial status bytes followed by silence keep the original 260 ms budget.
+      if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) == 0) {
+        const timeval tv{0, 260000};
+        setsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        std::mutex mu;
+        std::condition_variable cv;
+        bool done = false;
+        std::thread wd([&] {
+          std::unique_lock<std::mutex> lk(mu);
+          if (!cv.wait_for(lk, std::chrono::milliseconds(800), [&] { return done; }))
+            shutdown(pair[1], SHUT_RDWR);
+        });
+        std::thread trickle([&] {
+          char qbuf[256];
+          (void)recv(pair[1], qbuf, sizeof qbuf, 0);
+          usleep(140000);
+          ssize_t w = send(pair[1], "2", 1, MSG_NOSIGNAL);
+          (void)w;
+        });
+        const int64_t t0 = mono_ms();
+        uint8_t out_ips[16] = {};
+        size_t out_bytes = 0;
+        bool qok = trap::query_dnsproxyd_stream(pair[0], "example.com", 11, out_ips, sizeof out_ips, &out_bytes);
+        const int64_t elapsed = mono_ms() - t0;
+        { std::lock_guard<std::mutex> lk(mu); done = true; }
+        cv.notify_one();
+        wd.join();
+        trickle.join();
+        check("dnsproxyd trickle status honors deadline",
+              !qok && out_bytes == 0 && elapsed >= 220 && elapsed < 360);
+        close(pair[0]);
+        close(pair[1]);
+      }
+
+      // 4. Socket timeouts are restored after query_dnsproxyd_stream returns.
+      if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) == 0) {
+        const timeval tv{0, 350000};
+        setsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+        setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        timeval exp_snd{}, exp_rcv{};
+        socklen_t ls = sizeof exp_snd, lr = sizeof exp_rcv;
+        bool ok_exp = getsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &exp_snd, &ls) == 0 &&
+                      getsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &exp_rcv, &lr) == 0;
+        uint8_t ans[128] = {};
+        size_t alen = 0;
+        make_answer("198.51.100.8", ans, &alen);
+        std::thread srv([&] {
+          char qbuf[256];
+          (void)recv(pair[1], qbuf, sizeof qbuf, 0);
+          usleep(120000);
+          ssize_t w = send(pair[1], ans, alen, MSG_NOSIGNAL);
+          (void)w;
+        });
+        uint8_t out_ips[16] = {};
+        size_t out_bytes = 0;
+        bool qok = trap::query_dnsproxyd_stream(pair[0], "example.com", 11, out_ips, sizeof out_ips, &out_bytes);
+        srv.join();
+        timeval got_snd{}, got_rcv{};
+        ls = sizeof got_snd;
+        lr = sizeof got_rcv;
+        bool ok_got = getsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &got_snd, &ls) == 0 &&
+                      getsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &got_rcv, &lr) == 0;
+        check("dnsproxyd restores socket timeouts",
+              qok && out_bytes == 4 && ok_exp && ok_got &&
+                  got_snd.tv_sec == exp_snd.tv_sec && got_snd.tv_usec == exp_snd.tv_usec &&
+                  got_rcv.tv_sec == exp_rcv.tv_sec && got_rcv.tv_usec == exp_rcv.tv_usec);
+        close(pair[0]);
+        close(pair[1]);
+      }
+
+      if (have_sa) sigaction(SIGALRM, &prev_sa, nullptr);
     }
 
     // Verify global IPv6 reachability probe never masks EBADF, ENOTSOCK, or EAFNOSUPPORT.
