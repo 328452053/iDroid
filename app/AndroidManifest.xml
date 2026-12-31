@@ -132,7 +132,7 @@
             android:exported="false" />
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="dev.idroid.panel.shizuku"
+            android:authorities="${applicationId}.shizuku"
             android:enabled="true"
             android:exported="true"
             android:multiprocess="false"
@@ -231,7 +231,7 @@
              use here. The emoji one looks for a font in other apps, the lifecycle one is its part. -->
         <provider
             android:name="androidx.startup.InitializationProvider"
-            android:authorities="dev.idroid.panel.androidx-startup"
+            android:authorities="${applicationId}.androidx-startup"
             android:exported="false"
             tools:node="merge">
             <meta-data
