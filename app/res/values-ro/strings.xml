@@ -275,6 +275,7 @@
     <string name="settings_mac_touch">Intrare tactilă macOS</string>
     <string name="settings_mac_touchscreen">Ecran tactil nativ</string>
     <string name="settings_mac_trackpad">Trackpad</string>
+    <string name="settings_mac_trackpad_hint">1 deget mișcă · Atingerea dă clic · 2 degete clic dreapta și derulare</string>
     <string name="settings_mac_touch_external">Când macOS este afișat pe un ecran extern, acest dispozitiv funcționează ca trackpad.</string>
     <string name="settings_mac_keyboard_button">Buton flotant tastatură</string>
     <string name="settings_mac_top_handle">Mâner superior de tragere în jos</string>

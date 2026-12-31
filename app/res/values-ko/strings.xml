@@ -262,6 +262,7 @@
     <string name="settings_mac_touch">macOS 터치 입력</string>
     <string name="settings_mac_touchscreen">네이티브 터치스크린</string>
     <string name="settings_mac_trackpad">트랙패드</string>
+    <string name="settings_mac_trackpad_hint">손가락 1개로 이동 · 탭하여 클릭 · 손가락 2개로 오른쪽 클릭 및 스크롤</string>
     <string name="settings_mac_touch_external">macOS가 외부 화면에 표시되는 동안에는 이 기기가 트랙패드로 동작합니다.</string>
     <string name="settings_refresh">화면 주사율</string>
     <string name="settings_refresh_auto">자동</string>

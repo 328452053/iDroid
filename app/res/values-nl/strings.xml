@@ -265,6 +265,7 @@
     <string name="settings_mac_touch">macOS-aanraakinvoer</string>
     <string name="settings_mac_touchscreen">Direct touchscreen</string>
     <string name="settings_mac_trackpad">Trackpad</string>
+    <string name="settings_mac_trackpad_hint">1 vinger bewegen · Tikken klikt · 2 vingers rechtermuisknop en scrollen</string>
     <string name="settings_mac_touch_external">Wanneer macOS op een extern scherm wordt weergegeven, fungeert dit apparaat als trackpad.</string>
     <string name="settings_mac_keyboard_button">Zwevende toetsenbordknop</string>
     <string name="settings_mac_top_handle">Uitklaphandvat voor snelkoppelingen bovenaan</string>

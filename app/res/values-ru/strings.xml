@@ -247,6 +247,7 @@
     <string name="settings_mac_touch">Сенсорный ввод macOS</string>
     <string name="settings_mac_touchscreen">Сенсорный экран</string>
     <string name="settings_mac_trackpad">Трекпад</string>
+    <string name="settings_mac_trackpad_hint">1 палец перемещает · Касание нажимает · 2 пальца правый клик и прокрутка</string>
     <string name="settings_mac_touch_external">Когда macOS отображается на внешнем экране, это устройство работает как трекпад.</string>
     <string name="settings_mac_keyboard_button">Плавающая кнопка клавиатуры</string>
     <string name="settings_mac_top_handle">Верхняя ручка панели быстрого доступа</string>

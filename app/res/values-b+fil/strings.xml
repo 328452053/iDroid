@@ -266,6 +266,7 @@
     <string name="settings_mac_touch">Touch input ng macOS</string>
     <string name="settings_mac_touchscreen">Native na touchscreen</string>
     <string name="settings_mac_trackpad">Trackpad</string>
+    <string name="settings_mac_trackpad_hint">1 daliri para gumalaw · I-tap para mag-click · 2 daliri para sa right-click at pag-scroll</string>
     <string name="settings_mac_touch_external">Kapag ipinapakita ang macOS sa external na screen, gumaganap ang device na ito bilang trackpad.</string>
     <string name="settings_mac_keyboard_button">Lumulutang na button ng keyboard</string>
     <string name="settings_mac_top_handle">Pull-down handle ng shortcut sa itaas</string>

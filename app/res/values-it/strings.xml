@@ -259,6 +259,7 @@
     <string name="settings_mac_touch">Input tocco di macOS</string>
     <string name="settings_mac_touchscreen">Touchscreen nativo</string>
     <string name="settings_mac_trackpad">Trackpad</string>
+    <string name="settings_mac_trackpad_hint">1 dito sposta · Tocca per cliccare · 2 dita clic destro e scorrimento</string>
     <string name="settings_mac_touch_external">Quando macOS è mostrato su uno schermo esterno, questo dispositivo funziona come trackpad.</string>
     <string name="settings_mac_keyboard_button">Pulsante tastiera fluttuante</string>
     <string name="settings_mac_top_handle">Maniglia superiore delle scorciatoie</string>

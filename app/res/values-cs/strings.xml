@@ -269,6 +269,7 @@
     <string name="settings_mac_touch">Dotykový vstup macOS</string>
     <string name="settings_mac_touchscreen">Nativní dotyková obrazovka</string>
     <string name="settings_mac_trackpad">Trackpad</string>
+    <string name="settings_mac_trackpad_hint">1 prst pohyb · Klepnutí klikne · 2 prsty pravé tlačítko a posouvání</string>
     <string name="settings_mac_touch_external">Když se macOS zobrazuje na externí obrazovce, toto zařízení funguje jako trackpad.</string>
     <string name="settings_mac_keyboard_button">Plovoucí tlačítko klávesnice</string>
     <string name="settings_mac_top_handle">Horní táhlo lišty zkratek</string>

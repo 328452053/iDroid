@@ -269,6 +269,7 @@
     <string name="settings_mac_touch">Wejście dotykowe macOS</string>
     <string name="settings_mac_touchscreen">Natywny ekran dotykowy</string>
     <string name="settings_mac_trackpad">Gładzik</string>
+    <string name="settings_mac_trackpad_hint">1 palec przesuwanie · Dotknięcie kliknie · 2 palce prawy przycisk i przewijanie</string>
     <string name="settings_mac_touch_external">Gdy macOS jest wyświetlany na zewnętrznym ekranie, to urządzenie działa jako gładzik.</string>
     <string name="settings_mac_keyboard_button">Pływający przycisk klawiatury</string>
     <string name="settings_mac_top_handle">Górny uchwyt paska skrótów</string>

@@ -269,6 +269,7 @@
     <string name="settings_mac_touch">Input sentuhan macOS</string>
     <string name="settings_mac_touchscreen">Skrin sentuh asli</string>
     <string name="settings_mac_trackpad">Pad jejak</string>
+    <string name="settings_mac_trackpad_hint">1 jari gerak · Ketuk untuk klik · 2 jari klik kanan &amp; skrol</string>
     <string name="settings_mac_touch_external">Apabila macOS dipaparkan pada skrin luaran, peranti ini bertindak sebagai pad jejak.</string>
     <string name="settings_mac_keyboard_button">Butang papan kekunci terapung</string>
     <string name="settings_mac_top_handle">Pemegang tarik turun pintasan atas</string>

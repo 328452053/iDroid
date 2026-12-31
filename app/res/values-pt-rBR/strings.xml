@@ -259,6 +259,7 @@
     <string name="settings_mac_touch">Entrada de toque do macOS</string>
     <string name="settings_mac_touchscreen">Tela sensível ao toque nativa</string>
     <string name="settings_mac_trackpad">Trackpad</string>
+    <string name="settings_mac_trackpad_hint">1 dedo mover · Toque para clicar · 2 dedos clique direito e rolagem</string>
     <string name="settings_mac_touch_external">Quando o macOS é exibido em uma tela externa, este dispositivo funciona como trackpad.</string>
     <string name="settings_mac_keyboard_button">Botão flutuante do teclado</string>
     <string name="settings_mac_top_handle">Alça superior de atalhos</string>
