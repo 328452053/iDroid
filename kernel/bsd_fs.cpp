@@ -689,7 +689,7 @@ int clone_entry(char* src, char* dst, bool own, bool copy_acl, CloneScratch& scr
     // source's mode whatever the umask, so it is set, not compared with what was asked for.
     d::set_guest_mode(dst, -1, guest.st_mode & 07777, false);
     uint32_t fl = d::get_guest_flags(src, -1, false);
-    if (d::g_macos_ssv) fl &= ~d::UF_TRACKED_;  // A copy has no claim on the source's versions.
+    if (d::tracks_documents()) fl &= ~d::UF_TRACKED_;  // A copy has no claim on the source's versions.
     if (fl) d::set_guest_flags(dst, -1, fl, false);
   }
   if (own) d::set_owner(dst, -1, proc::cred().euid, proc::cred().egid, false, true);
@@ -1022,7 +1022,7 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
     int fd = -1;
     ~Pin() { if (fd >= 0) close(fd); }
   } pin;
-  const char* locked_path = fd < 0 && d::g_macos_ssv && (common & 0x100000) ? host_path : nullptr;
+  const char* locked_path = fd < 0 && d::tracks_documents() && (common & 0x100000) ? host_path : nullptr;
   AttrHold order(locked_path, locked_path);
   if (locked_path) {
     pin.fd = open(host_path, O_PATH | O_CLOEXEC | (nofollow ? O_NOFOLLOW : 0));
@@ -1142,7 +1142,7 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
     d::whole_second_times(st);         // as stat reports them (darwin.h)
   }
   uint32_t flags = 0, document = 0;
-  if (d::g_macos_ssv && (rc & 0x100000)) {
+  if (d::tracks_documents() && (rc & 0x100000)) {
     AttrHold hold(st);
     if (int e = document_flags(fd, &flags, &document)) return Sys::fail(e);
   } else if (rc & 0x40000) {
@@ -1304,7 +1304,12 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
           // macOS assigns and keeps document IDs on the Data volume (set_guest_flags gives
           // one under UF_TRACKED and writes it beside the flags in user.idroid.flags), so the
           // capability is advertised there; the sealed system volume has none.
-          const uint32_t documents = (d::g_macos_ssv && mnt.fsid == kMacData.fsid) ? 0x80000u : 0u;
+          // iOS keeps them on /private/var. This says nothing about write generation counts, a
+          // separate capability.
+          const uint32_t documents = ((d::g_macos_ssv && mnt.fsid == kMacData.fsid) ||
+                                      (d::g_ios_documents && !strcmp(mnt.on, "/private/var")))
+                                         ? 0x80000u
+                                         : 0u;
           const uint32_t fmt_caps = 0x1 | 0x2 | 0x4 | 0x40 | 0x80 | sensitive | 0x200 | 0x400 | 0x800 |
                                     0x2000 | (path_from_id ? 0x4000u : 0u) | 0x20000 | documents |
                                     (joined ? 0x01000000u /*VOL_CAP_FMT_VOL_GROUPS*/ : 0u) |
@@ -1606,15 +1611,19 @@ int clone_tree(char (&src)[path::kMax], char (&dst)[path::kMax], bool own) {
 // Finish interrupted saves first while the original name is still visible
 // through /proc/self/fd, including when another process keeps the file open.
 Sys unlink_file(const char* name) {
-  if (!d::g_macos_ssv) {
+  auto unlink_untracked = [&] {
     struct stat st;
     bool was_lnk = g_symlink_modes && g_symlink_modes->count.load(std::memory_order_acquire) != 0 &&
                    lstat(name, &st) == 0 && S_ISLNK(st.st_mode) && st.st_nlink <= 1;
     Sys r = host(path::unlink_file(name));
     if (!r.err && was_lnk) forget_symlink_mode(st.st_dev, st.st_ino);
     return r;
-  }
+  };
+  if (!d::tracks_documents()) return unlink_untracked();
   AttrHold order(name, name);
+  // A new staged replacement needs this same name lock. With no flags
+  // there is nothing to recover, even if an open fd outlives the name.
+  if (d::g_ios_documents && d::absent_guest_flags(name)) return unlink_untracked();
   int fd = open(name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
   if (fd < 0) return Sys::fail(d::err(errno));
   struct stat st;
@@ -1678,7 +1687,7 @@ EventFile::EventFile(int32_t event, const char* host) : type(event) {
   file.uid = st.st_uid;
   if (type == fsevents::kCreateFile && !(file.mode & fsevents::kModeHardLink)) return;  // new: none yet
   uint32_t flags, document;
-  if (d::g_macos_ssv && d::read_guest_flags(host, -1, false, &flags, &document) == 0) file.document = document;
+  if (d::tracks_documents() && d::read_guest_flags(host, -1, false, &flags, &document) == 0) file.document = document;
 }
 
 void EventFile::post(const EventFile* to) const {
@@ -1708,10 +1717,16 @@ Sys rename_files(const char* from, const char* to, unsigned flags) {
     return res;
   };
   const bool swap = flags & 2u;  // RENAME_EXCHANGE
-  if (!d::g_macos_ssv) return perform();
+  if (!d::tracks_documents()) return perform();
   // A second save to the same name must pin the new target, not the
   // previous one. The inode locks alone cannot serialize that lookup.
   AttrHold order(from, to);
+  // An ordinary move to an absent name has no target ID to transfer.
+  // Leave exchanges, replacements and any uncertain lookup on the full path.
+  if (d::g_ios_documents && !swap && d::absent_guest_flags(from)) {
+    struct stat target;
+    if (lstat(to, &target) && errno == ENOENT) return perform();
+  }
   // Pin both objects: a second rename must not transfer a document ID to
   // an unrelated replacement. O_PATH also leaves guest record locks alone.
   struct File {
@@ -4122,7 +4137,11 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       while (true) {
         off_t pos = lseek(dfd, 0, SEEK_CUR);
         long nb = syscall(SYS_getdents64, dfd, dbuf, sizeof dbuf);
-        if (nb <= 0) break;
+        if (nb < 0) {
+          *out = count ? Sys::ok(count) : Sys::fail(d::err(errno));
+          return true;
+        }
+        if (!nb) break;
         bool full = false;
         for (long i = 0; i < nb;) {
           auto* de = reinterpret_cast<struct dirent64*>(dbuf + i);
@@ -4130,8 +4149,9 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
           if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) { pos = de->d_off; continue; }
           const size_t bytes = strlen(de->d_name) + 1;
           if (hbase + bytes > sizeof ch || gbase + bytes > sizeof cg) {
-            pos = de->d_off;  // Never use a truncated name to look up another entry.
-            continue;
+            lseek(dfd, pos, SEEK_SET);
+            *out = count ? Sys::ok(count) : Sys::fail(d::ENAMETOOLONG_);
+            return true;
           }
           memcpy(ch + hbase, de->d_name, bytes);
           memcpy(cg + gbase, de->d_name, bytes);
@@ -4152,9 +4172,9 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
                                      (a[4] & (0x8 /*FSOPT_PACK_INVAL_ATTRS*/ | kFsoptReturnRealDev)),
                                  -1, nullptr, &bulk);
           if (r.err) {
-            // A failed document lookup must not silently hide a Mac file.
+            // A failed document lookup must not silently hide a file.
             // Return completed records first, then retry from this entry.
-            if (d::g_macos_ssv && (al[1] & 0x100000) && r.err != d::ENOENT_) {
+            if (d::tracks_documents() && (al[1] & 0x100000) && r.err != d::ENOENT_) {
               lseek(dfd, pos, SEEK_SET);
               *out = count ? Sys::ok(count) : r;
               return true;
@@ -4182,7 +4202,12 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
           pos = de->d_off;
         }
         lseek(dfd, pos, SEEK_SET);
-        if (full) break;
+        if (full) {
+          // A zero count means end of directory. Keep an unreturned
+          // entry pending so the caller can retry with a larger buffer.
+          *out = count ? Sys::ok(count) : Sys::fail(d::ERANGE_);
+          return true;
+        }
       }
       *out = Sys::ok(count);
       return true;
