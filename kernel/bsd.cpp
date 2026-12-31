@@ -5579,8 +5579,10 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
         threads::g_reg.mach_thread_self_offset = mts_off;
         // An app's main thread draws its frames: the GPU's host gives it the frame's
         // performance hint (gpu.h). Cold-launching foreground apps already registered in
-        // exec_image_impl before dyld ran.
-        if (app && !proc::frame_thread_sent()) gpu::frame_thread();
+        // exec_image_impl before dyld ran, and background widget/poster/complication .appex
+        // extensions are excluded so they do not evict foreground apps from the 31-slot ADPF
+        // guest session.
+        if (proc::should_send_frame_thread()) gpu::frame_thread();
       }
       threads::registered();
       // FINEPRIO | BSDTHREADCTL | SETSELF | QOS_MAINTENANCE | DISPATCHFUNC | KEVENT |
