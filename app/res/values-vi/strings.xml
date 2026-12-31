@@ -446,4 +446,7 @@
     <string name="settings_mac_orientation">Hướng hiển thị</string>
     <string name="settings_mac_orientation_landscape">Ngang</string>
     <string name="settings_mac_orientation_portrait">Dọc</string>
+    <string name="welcome_more">Hệ thống khác</string>
+    <string name="device_memory_bad">%1$s: cần ít nhất 6 GB. iOS không thể chạy với dung lượng thấp hơn.</string>
+    <string name="device_supported_list">Xem thiết bị được hỗ trợ</string>
 </resources>
