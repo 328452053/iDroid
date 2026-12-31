@@ -13,7 +13,6 @@
     <string name="nav_unpin">Nyahsemat skrin</string>
     <string name="nav_pin_unavailable">Aktifkan Penyematan Aplikasi dalam tetapan Keselamatan Android terlebih dahulu</string>
 
-    <string name="nav_assist">AssistiveTouch</string>
     <string name="companion_auto_float">Buka Apple Watch bersama iPhone</string>
     <string name="companion_auto_float_detail">Terapungkan jam apabila iPhone dimulakan. Menjalankan kedua-dua sistem menggunakan lebih banyak memori dan bateri.</string>
     <string name="companion_open">Buka Apple Watch</string>

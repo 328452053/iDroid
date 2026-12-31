@@ -12,7 +12,6 @@
     <string name="nav_pin">Fixar tela</string>
     <string name="nav_unpin">Desafixar tela</string>
     <string name="nav_pin_unavailable">Ative primeiro a fixação de apps nas configurações de segurança do Android</string>
-    <string name="nav_assist">AssistiveTouch</string>
     <string name="companion_auto_float">Abrir o Apple Watch com o iPhone</string>
     <string name="companion_auto_float_detail">Deixe o relógio flutuando quando o iPhone iniciar. Rodar os dois sistemas usa mais memória e bateria.</string>
     <string name="companion_open">Abrir o Apple Watch</string>

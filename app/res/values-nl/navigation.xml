@@ -12,7 +12,6 @@
     <string name="nav_pin">Scherm vastzetten</string>
     <string name="nav_unpin">Scherm losmaken</string>
     <string name="nav_pin_unavailable">Schakel eerst App vastzetten in de Android-beveiligingsinstellingen in</string>
-    <string name="nav_assist">AssistiveTouch</string>
     <string name="companion_auto_float">Apple Watch met iPhone openen</string>
     <string name="companion_auto_float_detail">Laat de watch zweven wanneer iPhone start. Beide systemen tegelijk draaien kost meer geheugen en batterij.</string>
     <string name="companion_open">Apple Watch openen</string>

@@ -11,7 +11,6 @@
     <string name="nav_confirm_restart">Перезапустить текущую гостевую систему iOS?</string>
     <string name="nav_switcher">Переключатель приложений</string>
 
-    <string name="nav_assist">AssistiveTouch</string>
     <string name="nav_pin">Закрепить экран</string>
     <string name="nav_unpin">Открепить экран</string>
     <string name="nav_pin_unavailable">Сначала включите закрепление приложений в настройках безопасности Android</string>
