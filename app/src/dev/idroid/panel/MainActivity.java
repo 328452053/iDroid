@@ -507,6 +507,11 @@ public class MainActivity extends Activity {
         } else if (watch) {
             setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         } else {
+            // Android's turn is cut, not animated: the picture is turned back inside the window
+            // at once (PanelView), so iOS's own rotation is the one animation, as on an iPhone.
+            android.view.WindowManager.LayoutParams attrs = getWindow().getAttributes();
+            attrs.rotationAnimation = android.view.WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT;
+            getWindow().setAttributes(attrs);
             orientationLock = new OrientationLockSync(this, device, this::syncRequestedOrientation,
                     () -> panel != null && panel.orientationSettled(),
                     () -> { if (panel != null) panel.resyncOrientation(); });
