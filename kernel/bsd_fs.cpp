@@ -3932,6 +3932,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
       if (fstat(fd, &st)) { *out = Sys::fail(d::EBADF_); return true; }
       if (S_ISSOCK(st.st_mode) || (S_ISFIFO(st.st_mode) && is_anonymous_pipe(fd))) { *out = Sys::fail(d::ENOTSUP_); return true; }
       if (!lock) { *out = Sys::fail(d::EBADF_); return true; }
+      if (lock != LOCK_UN) note_description_lock(fd);
       threads::BlockingGuard bg(lock != LOCK_UN && !(op & LOCK_NB));
       *out = host(flock(fd, lock | (op & LOCK_NB)));
       return true;
