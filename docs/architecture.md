@@ -306,8 +306,10 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   slide both to scroll. This mode works with apps that wait for mouse events, such
   as the zoom button's window menu on 26B131. A short press on the pointer button
   switches between **Trackpad** and the last direct mode without rebooting.
-  When macOS is shown on an external display, the device running the app acts as a trackpad
-  regardless of this setting.
+  When macOS is shown on an external display, the phone remains a trackpad regardless of this
+  setting. A touchscreen on that display is a separate device: its contacts reach macOS directly
+  as native touchscreen input (`ExternalTouch.java`), so the phone trackpad and the monitor's
+  touchscreen can be used at the same time.
 - **Mac menus (`MacMenuBar.java`).** In either direct mode tap a menu title, then tap
   an item. In full screen, tap the top edge once to reveal the menu bar first. The Aqua
   agent checks the on-screen menu bar bounds on demand. Only a short tap on a visible
