@@ -42,7 +42,7 @@ internal class ControlsPage(a: SettingsActivity) : SettingsPage(a) {
                         ),
                     )
                 },
-                switch(R.string.nav_button, QuickButton.ENABLED, keywords = "assistivetouch 悬浮球"),
+                switch(R.string.nav_button, QuickButton.ENABLED, unset = true, keywords = "assistivetouch 悬浮球"),
             ),
             footer = text(R.string.nav_button_detail),
         ))
