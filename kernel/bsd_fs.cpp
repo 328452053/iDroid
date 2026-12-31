@@ -926,9 +926,9 @@ constexpr uint64_t kFsoptNoFollow = 0x1, kFsoptCmnExtended = 0x20, kFsoptReturnR
                    kFsoptResolveBeneath = 0x1000;
 // Darwin bsd/sys/attr.h: ATTR_CMNEXT_* share the fork bitmap.
 constexpr uint32_t kCmnExtRelPath = 0x4, kCmnExtLinkId = 0x10, kCmnExtNoFirmlinkPath = 0x20,
-                   kCmnExtRealDev = 0x40, kCmnExtRealFsid = 0x80;
+                   kCmnExtRealDev = 0x40, kCmnExtRealFsid = 0x80, kCmnExtFlags = 0x200;
 constexpr uint32_t kCmnExtKnown = kCmnExtRelPath | kCmnExtLinkId | kCmnExtNoFirmlinkPath |
-                                  kCmnExtRealDev | kCmnExtRealFsid;
+                                  kCmnExtRealDev | kCmnExtRealFsid | kCmnExtFlags;
 constexpr uint32_t kCmnExtValidMask = 0x1FFC, kForkValidMask = 0x3;
 
 // Keep metadata tied to the resolved parent even if the caller replaces
@@ -1096,6 +1096,7 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
   if (ext & kCmnExtNoFirmlinkPath) fixed += 8;
   if (ext & kCmnExtRealDev) fixed += 4;
   if (ext & kCmnExtRealFsid) fixed += 8;
+  if (ext & kCmnExtFlags) fixed += 8;
 
   // When called directly (bulk == nullptr), `buf` is a guest address: stage the packed
   // output in host memory and copy_out at the end so unmapped or read-only guest buffers
@@ -1436,6 +1437,9 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
     int32_t fs[2] = {mnt.fsid, mount_type(mnt)};
     o.put(fs, sizeof fs);
   }
+  // EF_*, each a promise about the file (no xattrs, shared blocks, ...): none is made. Every program
+  // asks for its directory's as it starts, and complains to syslogd where there is no answer.
+  if (ext & kCmnExtFlags) o.put64(0);
   uint32_t total = o.var;
   if (o.overflow && !(options & 0x4 /*FSOPT_REPORT_FULLSIZE*/))
     total = static_cast<uint32_t>(std::min<uint64_t>(size, UINT32_MAX));
