@@ -121,6 +121,8 @@ HOST_TESTS="
   sysvsemtest
   sysvshmtest
   codesigntest
+  adhocsigntest
+  installchoicetest
   vmforktest
   forklocktest
   knownfiletest
@@ -350,6 +352,8 @@ if [ -x "$CXX" ]; then
   link_test sigpendingtest tests/host/sigpendingtest.cpp
   link_test personatest    tests/host/personatest.cpp
   link_test codesigntest   tests/host/codesigntest.cpp
+  link_test adhocsigntest  tests/host/adhocsigntest.cpp
+  link_test installchoicetest tests/host/installchoicetest.cpp
   link_test knownfiletest tests/host/knownfiletest.cpp
   link_test sigwaittest    tests/host/sigwaittest.cpp
   link_test faultstatetest tests/host/faultstatetest.cpp "$OBJ/darwin.o"
@@ -509,6 +513,14 @@ fi
 if [ "$TARGET" = local ] && [ ! -x build/host/machotest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
     tests/host/machotest.cpp -o build/host/machotest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/adhocsigntest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    tests/host/adhocsigntest.cpp -o build/host/adhocsigntest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/installchoicetest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
+    tests/host/installchoicetest.cpp -o build/host/installchoicetest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/xattrtest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti \
