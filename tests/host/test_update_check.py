@@ -10,6 +10,15 @@ import unittest
 PANEL = Path(__file__).resolve().parents[2] / "app/src/dev/idroid/panel"
 
 STUBS = {
+    "android.R": """
+        public static final class id {
+            public static final int message = 1;
+        }
+    """,
+    "android.app.Dialog": """
+        @SuppressWarnings("unchecked")
+        public <T> T findViewById(int id) { return (T) new android.widget.TextView(null); }
+    """,
     "android.app.Activity": """
         public boolean isFinishing() { return false; }
         public boolean isDestroyed() { return false; }
@@ -114,14 +123,16 @@ EXTRA_PANEL = {
         interface OnCancel { void onCancel(Object d); }
         static class Builder {
             Builder setTitle(CharSequence s) { return this; }
+            Builder setMessage(CharSequence s) { return this; }
             Builder setView(Object v) { return this; }
             Builder setPositiveButton(int id, OnClick cb) { return this; }
             Builder setNegativeButton(int id, OnClick cb) { return this; }
             Builder setNeutralButton(int id, OnClick cb) { return this; }
             Builder setOnCancelListener(OnCancel cb) { return this; }
-            void show() {}
+            android.app.Dialog show() { return new android.app.Dialog(); }
         }
         static Builder builder(android.app.Activity a) { return new Builder(); }
+        static Builder sheet(android.app.Activity a) { return new Builder(); }
     """,
     "Kernel": """
         static java.io.File HOME;

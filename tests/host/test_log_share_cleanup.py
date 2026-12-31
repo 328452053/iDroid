@@ -30,9 +30,25 @@ public class ComponentName {
     public ComponentName(Context c, Class<?> cls) {}
 }
 """,
+    "android/content/res/AssetManager.java": """
+package android.content.res;
+import java.io.IOException;
+import java.io.InputStream;
+public class AssetManager {
+    public InputStream open(String name) throws IOException { throw new IOException("missing"); }
+}
+""",
+    "android/text/TextUtils.java": """
+package android.text;
+public class TextUtils {
+    public static boolean isEmpty(CharSequence s) { return s == null || s.length() == 0; }
+}
+""",
     "android/content/Context.java": """
 package android.content;
+import android.content.res.AssetManager;
 public class Context {
+    public AssetManager getAssets() { return new AssetManager(); }
     public <T> T getSystemService(Class<T> c) { return null; }
     public String getString(int id) { return ""; }
     public void startActivity(Intent i) {}
@@ -89,8 +105,16 @@ public class Uri {}
     "android/os/Build.java": """
 package android.os;
 public class Build {
+    public static String MANUFACTURER = "";
+    public static String MODEL = "";
+    public static String DEVICE = "";
+    public static String SOC_MANUFACTURER = "";
+    public static String SOC_MODEL = "";
+    public static String HARDWARE = "";
+    public static String DISPLAY = "";
     public static class VERSION {
         public static int SDK_INT = 35;
+        public static String RELEASE = "";
     }
 }
 """,
@@ -133,6 +157,30 @@ import android.content.Context;
 import java.io.File;
 class Kernel {
     static File home(Context c) { return new File("."); }
+    static boolean hasFirmware(Context c) { return false; }
+}
+""",
+    "dev/idroid/panel/Setup.java": """
+package dev.idroid.panel;
+import android.content.Context;
+class Setup {
+    static final class CpuCheck {
+        String missingRequired;
+        String emulated;
+    }
+    static String kernelRelease() { return ""; }
+    static String bytes(long n) { return ""; }
+    static long totalMemory(Context c) { return 0; }
+    static CpuCheck checkCpu() { return new CpuCheck(); }
+    static boolean needed(Context c) { return false; }
+    static String phantomSummary(Context c) { return ""; }
+}
+""",
+    "dev/idroid/panel/UpdateCheck.java": """
+package dev.idroid.panel;
+import android.content.Context;
+class UpdateCheck {
+    static String currentVersion(Context c) { return "0"; }
 }
 """,
     "dev/idroid/panel/InstallActivity.java": """
