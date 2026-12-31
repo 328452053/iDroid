@@ -158,6 +158,7 @@ EXPECTED_HOST_ORDER = [
     "pthreadcanceltest",
     "stacklayouttest",
     "writenofollowtest",
+    "disknodeopentest",
     "workqtest",
     "locktest",
 ]
