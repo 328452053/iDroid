@@ -97,6 +97,7 @@ HOST_TESTS="
   bluetoothtest
   bluetoothaudiotest
   audiolinktest
+  panelresendtest
   torchtest
   wifitest
   wifibandtest
@@ -339,6 +340,7 @@ if [ -x "$CXX" ]; then
   link_test bundletest     tests/host/bundletest.cpp "$OBJ/darwin.o" "$OBJ/path.o" "$OBJ/log.o"
   link_test fileporttest   -Wl,-z,separate-code -Wl,--wrap=open,--wrap=getpid tests/host/fileporttest.cpp "$OBJ/fileport.o" "$OBJ/ipc.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/log.o"
   link_test audiolinktest  tests/host/audiolinktest.cpp "$OBJ/hostlink.o"
+  link_test panelresendtest tests/host/panelresendtest.cpp "$OBJ/hostlink.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test torchtest      -Wl,-z,separate-code tests/host/torchtest.cpp "$OBJ/torch.o" "$OBJ/hostlink.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test wifitest       -Wl,-z,separate-code tests/host/wifitest.cpp "$OBJ/wifi.o" "$OBJ/hostlink.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test sensorstest    tests/host/sensorstest.cpp "$OBJ/sensors.o" "$OBJ/shm.o" "$OBJ/counter.o"
@@ -760,6 +762,11 @@ if [ "$TARGET" = local ] && [ ! -x build/host/audiolinktest ]; then
     "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
       -ffunction-sections -fdata-sections -Wl,--gc-sections \
       tests/host/audiolinktest.cpp kernel/hostlink.cpp -o build/host/audiolinktest
+fi
+if [ "$TARGET" = local ] && [ ! -x build/host/panelresendtest ]; then
+  "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    tests/host/panelresendtest.cpp kernel/hostlink.cpp kernel/shm.cpp kernel/counter.cpp -o build/host/panelresendtest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/wifitest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \

@@ -43,6 +43,7 @@ EXPECTED_HOST_ORDER = [
     "bluetoothtest",
     "bluetoothaudiotest",
     "audiolinktest",
+    "panelresendtest",
     "torchtest",
     "wifitest",
     "wifibandtest",
