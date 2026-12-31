@@ -58,7 +58,11 @@ internal fun SettingsActivity.switchTo(d: Device) {
             val app = applicationContext
             thread(name = "switch device") {
                 Kernel.switchTo(app, d)
-                runOnUiThread { reopen(Intent(app, MainActivity::class.java)) }
+                runOnUiThread {
+                    // In a desktop window, a window of its own shape (DesktopWindow.openAs).
+                    if (DesktopWindow.openAs(this, d)) finish()
+                    else reopen(Intent(app, MainActivity::class.java))
+                }
             }
         }.show()
 }

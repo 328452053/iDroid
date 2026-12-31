@@ -336,9 +336,11 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   device's shape (an iPhone portrait; a Mac its panel's, the running Mac's or else the one
   its next boot takes on that monitor, 16:9 when neither is known) unless the person resized
   it before: an app may not resize its own window, but it may say where a new one opens, so
-  the first window is opened again shaped, through `DesktopReshape`'s task. Each device keeps
-  its own size (full screen, the size a window opened or arrived at, and the app's own shape
-  are not taken for one). iOS stays upright in it: the panel does not turn with the monitor.
+  the first window is opened again shaped, through `DesktopReshape`'s task. Each device
+  keeps its own size (full screen, the size a window opened or arrived at, and the app's own
+  shape are not taken for one), and a switch to another system from Settings opens a new
+  window in that system's shape where the old one was. iOS stays upright in it: the panel
+  does not turn with the monitor.
 - **Mac shortcuts.** Tap **⌘** to show editing actions such as Select All, Copy, Undo
   and Save. **Full Screen** sends **⌃⌘F** to enter or leave full screen in supported apps.
   These use the foreground Mac app's keyboard shortcuts and its own clipboard.
