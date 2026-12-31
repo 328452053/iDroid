@@ -320,6 +320,7 @@ bool exec_of(int32_t pid, char* path, size_t path_cap, uint32_t* argc, char* out
 // process has not entered an image yet).
 struct ExecImage {
   uint8_t uuid[16];
+  uint64_t min_address;  // guest VM floor, zero until the image has been mapped
   uint64_t dev, ino, size;
   int64_t mtime_ns;
   int32_t host_pid;

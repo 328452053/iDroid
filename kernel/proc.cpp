@@ -1730,6 +1730,7 @@ static void clear_assumed_identity();
   {
     shm::Hold h(g->lock);
     memcpy(self().image.uuid, exe.uuid, sizeof exe.uuid);
+    self().image.min_address = vm::guest_lo();
   }
   {
     // XNU clears per-thread assumed credentials (UT_SETUID / settid) on exec.
@@ -4738,7 +4739,7 @@ int filter_pids(int type, uint32_t arg, int32_t (&out)[kMaxProcs]) {
   return n;
 }
 
-// Sum non-PROT_NONE mappings inside [vm::kGuestLo, vm::guest_hi()) so virtual memory
+// Sum non-PROT_NONE mappings inside [vm::reserved_lo(), vm::guest_hi()) so virtual memory
 // metrics reflect guest allocations rather than ikernel's PROT_NONE reservation.
 uint64_t guest_vsize(int host_pid) {
   if (host_pid <= 0) return 0;
@@ -4748,7 +4749,7 @@ uint64_t guest_vsize(int host_pid) {
   if (fd < 0) return 0;
   const uint64_t ghi = vm::guest_hi();
   uint64_t total = 0;
-  memobj::MapsReader reader(0, vm::kGuestLo, ghi);
+  memobj::MapsReader reader(0, vm::reserved_lo(), ghi);
   char chunk[4096];
   bool done = false;
   while (!done) {

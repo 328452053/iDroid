@@ -37,6 +37,7 @@ PREBUILT_TESTS="
   locktest
   logtest
   memwarmtest
+  mmapfixedtest
   mutexslottest
   chroottest
   objectlisttest
@@ -190,6 +191,7 @@ HOST_TESTS="
   diskimagetest
   dirstatstest
   methodreplytest
+  mmapfixedtest
   mmaptailtest
   workermasktest
   workqueue_pending
@@ -389,6 +391,7 @@ if [ -x "$CXX" ]; then
   link_test forklocktest   -Wl,--wrap=_ZN6idroid4wifi12on_fd_closedEi,--wrap=_ZN6idroid8fileport11before_forkEv tests/host/forklocktest.cpp "$OBJ/fileport.o" "$OBJ/wifi.o" "$OBJ/bsd_net.o" "$OBJ/hostlink.o" "$OBJ/ipc.o" \
     "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/log.o" "$OBJ/darwin.o" "$OBJ/commpage.o"
   link_test vmfixedclaimtest tests/host/vmfixedclaimtest.cpp "$OBJ/vm.o" "$OBJ/shm.o" "$OBJ/counter.o"
+  link_syscall_test mmapfixedtest -Wl,--wrap=_ZN6idroid8identity3macEv
   link_test threadinfotest tests/host/threadinfotest.cpp "$OBJ/mig.o" "$OBJ/signals.o"
   link_test shmtest        tests/host/shmtest.cpp "$OBJ/shm.o" "$OBJ/counter.o"
   link_test inocachetest   -Wl,--wrap=setxattr -Wl,--wrap=getxattr tests/host/inocachetest.cpp "$OBJ/bsd_fs.o" "$OBJ/path.o" "$OBJ/darwin.o" "$OBJ/shm.o" "$OBJ/counter.o"
