@@ -250,7 +250,7 @@ push_host_tests() {
 
 export ANDROID_SERIAL="${ANDROID_SERIAL:-emulator-5554}"
 SDK="${ANDROID_HOME:-$HOME/dev/env/android-sdk}"
-NDK="${ANDROID_NDK:-$SDK/ndk/29.0.14206865}"
+NDK="${ANDROID_NDK:-$SDK/ndk/30.0.16248370}"
 CXX="$(ls -d "$NDK"/toolchains/llvm/prebuilt/*/bin 2>/dev/null | head -1)/clang++"
 TARGET="${IDROID_TARGET:-shell}"
 case "$TARGET" in
