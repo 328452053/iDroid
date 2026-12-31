@@ -285,7 +285,7 @@ if [ -x "$CXX" ]; then
   }
   # A test of system calls (tests/host/syscalls.h), with the whole kernel but its main.
   link_syscall_test() { link_test "$@" "tests/host/$1.cpp" "$OBJ"/*.o kernel/entry.S; }
-  link_test locktest       tests/host/locktest.cpp "$OBJ/commpage.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/bsd_lock.o" "$OBJ/proc.o" "$OBJ/darwin.o"
+  link_test locktest       -Wl,--wrap=kill,--wrap=syscall,--wrap=clock_gettime tests/host/locktest.cpp "$OBJ/commpage.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/bsd_lock.o" "$OBJ/proc.o" "$OBJ/darwin.o"
   link_test bsdlocktest    tests/host/bsdlocktest.cpp "$OBJ/bsd_lock.o" "$OBJ/darwin.o"
   link_test bsdmisctest    tests/host/bsdmisctest.cpp kernel/bsd_misc.cpp "$OBJ/darwin.o"
   link_test proclifecycle  -Wl,--wrap=waitid -Wl,--wrap=waitpid -Wl,--wrap=wait4 tests/host/proclifecycle.cpp "$OBJ/path.o" "$OBJ/fileport.o" "$OBJ/kevent.o" "$OBJ/commpage.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/darwin.o" "$OBJ/log.o" "$OBJ/sysv_sem.o" "$OBJ/sysv_shm.o"

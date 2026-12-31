@@ -238,6 +238,7 @@ struct Proc {
   uint32_t sig_posted[32];        // EVFILT_SIGNAL: signals posted to it, by number
   bool sig_watched;               // it has an EVFILT_SIGNAL watch (posts then wake it)
   bool killed;                    // sent SIGKILL: its parent's observer looks for it soon
+  bool cont_owed;                 // its group was sent SIGCONT before its host pid was known
   // Its process watcher (kevent's proc_main) sleeps on this word unless it is pid 1: bumped
   // and futex-woken only by the events it follows (see Wakes).
   std::atomic<uint32_t> wake_seq;
@@ -500,6 +501,43 @@ void discard_child(int pslot, int slot, int32_t pid) {
   w.send();
 }
 
+// Is this host process stopped, or about to be by a signal it already has? If /proc does not say:
+// yes. It is asked twice, as a stop is for a moment neither pending nor in effect.
+static bool host_stopped(pid_t host) {
+  constexpr unsigned long long kStops = 1ull << (SIGSTOP - 1) | 1ull << (SIGTSTP - 1) |
+                                        1ull << (SIGTTIN - 1) | 1ull << (SIGTTOU - 1);
+  char path[40], buf[2048];
+  snprintf(path, sizeof path, "/proc/%d/status", host);
+  for (int i = 0; i < 2; ++i) {
+    const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    const ssize_t n = fd < 0 ? -1 : ::read(fd, buf, sizeof buf - 1);
+    if (fd >= 0) ::close(fd);
+    if (n <= 0) return true;
+    buf[n] = 0;
+    const char* state = strstr(buf, "\nState:\t");
+    const char* own = strstr(buf, "\nSigPnd:\t");
+    const char* shared = strstr(buf, "\nShdPnd:\t");
+    if (!state || !own || !shared || state[8] == 'T') return true;
+    if ((strtoull(own + 9, nullptr, 16) | strtoull(shared + 9, nullptr, 16)) & kStops) return true;
+  }
+  return false;
+}
+
+// Records the host pid of the new child `p`: its parent and the child itself both do, in either
+// order. A stop of the group (Ctrl-Z) can come between the host's fork and this: the child then
+// missed the group's SIGCONT, and gets it now, also if it runs and blocks a stop that is pending.
+// A child without a stop was forked after that SIGCONT, or had no need of it. Table lock held.
+static void record_host_pid(Proc& p, pid_t host) {
+  p.host_pid = host;
+  if (p.cont_owed && host_stopped(host)) shm::continue_process(host);
+  p.cont_owed = false;
+}
+
+// Sends a guest's signal (never SIGKILL: sigkill_from) to a host process.
+static int send_signal(pid_t host, int sig) {
+  return sig == SIGCONT ? shm::continue_process(host) : ::kill(host, sig);
+}
+
 // A new host child publishes itself in its reserved slot. pid 1 retires a reservation
 // whose parent died before publishing a host child; a real child that arrives after that
 // must not touch the retired (maybe reused) slot or its destroyed IPC task. Its parent
@@ -514,7 +552,7 @@ void claim_reservation_or_exit(int pslot, int32_t pid) {
       shm::Hold h(g->lock);
       Proc& p = g->procs[pslot];
       if (p.used && p.pid == pid && !p.exited) {
-        p.host_pid = me;
+        record_host_pid(p, me);
         return;
       }
       if (::getppid() != g->procs[0].host_pid) {
@@ -4042,7 +4080,7 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
       shm::Hold h(g->lock);
       Proc& p = g->procs[pslot];
       if (p.used && p.pid == pid) {
-        p.host_pid = host;
+        record_host_pid(p, host);
         kevent::watch_processes();
         published.add_watchers(p);
         published.bump();
@@ -4364,7 +4402,7 @@ trap::Sys fork() {
       shm::Hold h(g->lock);
       Proc& p = g->procs[pslot];
       if (p.used && p.pid == pid) {
-        p.host_pid = host;
+        record_host_pid(p, host);
         kevent::watch_processes();
       }
     }
@@ -5638,7 +5676,11 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
       for (auto& p : g->procs) {
         // An unpublished fork/spawn reservation is not a member yet. An exited process is
         // one until it is reaped, but is not signalled.
-        if (!p.used || p.pgid != target_gpgid || (!p.exited && p.host_pid <= 0)) continue;
+        if (!p.used || p.pgid != target_gpgid) continue;
+        if (!p.exited && p.host_pid <= 0) {
+          p.cont_owed |= sig == SIGCONT && may_signal_locked(p, self().cred, dsig);
+          continue;
+        }
         exists = true;
         // XNU leaves pid 1 out of a group signal, even its own, and checks each member against
         // the sending process's credentials, not an identity the calling thread assumed.
@@ -5676,7 +5718,7 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
     int last_err = 0;
     for (int i = 0; i < ntargets; ++i) {
       const int r = sig == SIGKILL ? sigkill_from(target_gpids[i], targets[i], self().pid)
-                                   : ::kill(targets[i], sig);
+                                   : send_signal(targets[i], sig);
       if (r == 0) {
         ++sent;
         // As wake_after_kill, without waiting for each one: the observer looks again soon.
@@ -5715,7 +5757,7 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
     ILOG(kMissing, "kill(self, %d): not sent", dsig);
     return trap::Sys::ok();
   }
-  if ((sig == SIGKILL ? sigkill_from(gpid, hpid, self().pid) : ::kill(hpid, sig)) != 0)
+  if ((sig == SIGKILL ? sigkill_from(gpid, hpid, self().pid) : send_signal(hpid, sig)) != 0)
     return trap::Sys::fail(d::err(errno));
   if (sig == SIGKILL) wake_after_kill(gpid, hpid);
   return trap::Sys::ok();
