@@ -330,7 +330,7 @@ if [ -x "$CXX" ]; then
   link_test xattrtest      tests/host/xattrtest.cpp "$OBJ/darwin.o" "$OBJ/path.o"
   link_test pkgspawntest  tests/host/pkgspawntest.cpp
   link_test bundletest     tests/host/bundletest.cpp "$OBJ/darwin.o" "$OBJ/path.o" "$OBJ/log.o"
-  link_test fileporttest   -Wl,-z,separate-code tests/host/fileporttest.cpp "$OBJ/fileport.o" "$OBJ/ipc.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/log.o"
+  link_test fileporttest   -Wl,-z,separate-code -Wl,--wrap=open,--wrap=getpid tests/host/fileporttest.cpp "$OBJ/fileport.o" "$OBJ/ipc.o" "$OBJ/shm.o" "$OBJ/counter.o" "$OBJ/log.o"
   link_test audiolinktest  tests/host/audiolinktest.cpp "$OBJ/hostlink.o"
   link_test torchtest      -Wl,-z,separate-code tests/host/torchtest.cpp "$OBJ/torch.o" "$OBJ/hostlink.o" "$OBJ/shm.o" "$OBJ/counter.o"
   link_test wifitest       -Wl,-z,separate-code tests/host/wifitest.cpp "$OBJ/wifi.o" "$OBJ/hostlink.o" "$OBJ/shm.o" "$OBJ/counter.o"
@@ -506,7 +506,7 @@ if [ "$TARGET" = local ] && [ ! -x build/host/bsdifmibtest ]; then
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/fileporttest ]; then
   "${CXX_HOST:-c++}" -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread \
-    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -ffunction-sections -fdata-sections -Wl,--gc-sections,--wrap=open,--wrap=getpid \
     tests/host/fileporttest.cpp kernel/fileport.cpp kernel/ipc.cpp kernel/shm.cpp kernel/counter.cpp kernel/log.cpp -o build/host/fileporttest
 fi
 if [ "$TARGET" = local ] && [ ! -x build/host/loaderheadertest ]; then
