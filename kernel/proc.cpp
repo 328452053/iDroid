@@ -2422,7 +2422,7 @@ bool is_protected_daemon(const char* path) {
       "/usr/libexec/idroid-dns",
       "/usr/libexec/idroid-location",
       "/usr/libexec/idroid-cellular",
-      "/usr/libexec/idroid-anisette",
+      "/usr/libexec/idroid-anisetted",
       "/usr/libexec/idroid-nacd",
       "/usr/libexec/cameracaptured",
   };
@@ -2453,7 +2453,7 @@ bool is_protected_daemon(const char* path) {
       "PerfPowerServices",    "seld",                "aonsensed",        "dhcp6d",
       "sntpd",                "ClarityBoard",        "checkerboard",     "idroid-daemon",
       "idroid-installd",      "idroid-dns",          "idroid-location",  "idroid-cellular",
-      "idroid-anisette",      "idroid-nacd",         "cameracaptured",
+      "idroid-anisetted",     "idroid-nacd",         "cameracaptured",
       // tvOS core shell, home screen, and system UI daemons.
       "PineBoard",            "HeadBoard",           "BreadBoard",       "TVSystemUIService",
       // macOS core session, input, display, directory, and sandbox daemons.
