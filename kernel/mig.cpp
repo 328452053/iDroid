@@ -1196,7 +1196,12 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_host_get_special_port_from_user: {
-      // (node, which): a send right moved into the reply
+      // (node, which): a send right moved into the reply. XNU's host port or host_priv port,
+      // never whatever kernel object the request happened to be sent to.
+      if (kind != Kobj::kHost && kind != Kobj::kHostPriv) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
       uint32_t name = 0, disp = MACH_MSG_TYPE_MOVE_SEND;
       int which = arg<int32_t>(rq, 4);
       int kr = 0;
@@ -1445,6 +1450,11 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
       return 0;
     }
     case gen::MIG_host_get_io_main: {
+      // (host): XNU answers this from the host port, as host_get_clock_service below does.
+      if (kind != Kobj::kHost && kind != Kobj::kHostPriv) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
       uint32_t name = ipc::io_main_port(), disp = MACH_MSG_TYPE_MOVE_SEND;
       n = r.ports(&name, &disp, 1);
       return 0;
@@ -1529,6 +1539,13 @@ uint64_t serve(trap::Ctx& c, Kobj kind, const Request& rq, uint8_t* out, uint32_
     }
     case gen::MIG_host_set_special_port_from_user:
       // (which, port descriptor)
+      // XNU serves this from the host_priv port, which it gives to root alone. Every task here
+      // is handed that port (ipc.cpp, new_task), so its type says nothing about the caller: a
+      // set is a root caller's, as the routines above take the task the request was sent to.
+      if ((kind != Kobj::kHost && kind != Kobj::kHostPriv) || proc::cred().euid != 0) {
+        n = r.simple(KERN_INVALID_ARGUMENT);
+        return 0;
+      }
       n = r.simple(ipc::host_special_set(arg<int32_t>(rq, 0), rq.nports ? rq.ports[0] : 0));
       return 0;
     case gen::MIG_mach_ports_register: {  // _kernelrpc_mach_ports_register3: three ports
