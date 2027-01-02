@@ -368,6 +368,11 @@ void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t pw, uint3
   g_cursor_rec.ph = ph;
   g_cursor_rec.visible = vis;
 }
+void cursor_update(uint32_t img_w, uint32_t img_h, const uint8_t* rgba, int32_t x, int32_t y,
+                   uint32_t w, uint32_t h, uint32_t pw, uint32_t ph, bool vis) {
+  cursor_image(img_w, img_h, rgba);
+  cursor_pos(x, y, w, h, pw, ph, vis);
+}
 }  // namespace hostlink
 
 namespace battery {
@@ -385,9 +390,14 @@ namespace wifi {
 bool enabled() { return false; }
 }  // namespace wifi
 
-static uint8_t g_fake_cursor_bgra[128 * 128 * 4];
+static uint8_t g_fake_cursor_bgra[512 * 512 * 4];
 static uint32_t g_fake_cursor_format = 0x42475241u;  // 'BGRA'
 static uint32_t g_fake_cursor_width = 128;
+static uint32_t g_fake_cursor_height = 128;
+static uint32_t g_fake_cursor_bpr = 128 * 4;
+static uint32_t g_fake_cursor_seed = 0;
+static bool g_fake_cursor_on_gpu = false;
+static int g_fake_cpu_reads_calls = 0;
 static uint8_t g_fake_desktop_bgra[64 * 64 * 4];
 static uint8_t g_fake_desktop_xr10[64 * 64 * 5];
 
@@ -401,13 +411,15 @@ bool hold(uint32_t id, Props* out, void** base) {
   if (id == 9) {
     *out = Props{};
     out->width = g_fake_cursor_width;
-    out->height = 128;
-    out->bytes_per_row = 128 * 4;
+    out->height = g_fake_cursor_height;
+    out->bytes_per_row = g_fake_cursor_bpr;
     out->bytes_per_element = 4;
     out->element_width = 1;
     out->element_height = 1;
-    out->alloc_size = sizeof g_fake_cursor_bgra;
+    out->alloc_size = size_t{g_fake_cursor_bpr} * g_fake_cursor_height;
     out->pixel_format = g_fake_cursor_format;
+    out->seed = g_fake_cursor_seed;
+    out->on_gpu = g_fake_cursor_on_gpu;
     *base = g_fake_cursor_bgra;
     return true;
   }
@@ -471,7 +483,7 @@ void unhold(uint32_t id) {
     g_swap_test_cv.notify_all();
   }
 }
-void cpu_reads(uint32_t) {}
+void cpu_reads(uint32_t) { ++g_fake_cpu_reads_calls; }
 void cpu_writes(uint32_t) {}
 static int g_surface_create_calls = 0;
 static Props g_last_surface_props{};
@@ -4329,13 +4341,15 @@ int main() {
   expect("SwapEnd cursor-only (no --panel)", sendSwap(c_ids, c_dst1, 2), 0);
   expect("cursor-only swap skipped present", g_changed_calls, 0);
   expect("cursor_image called once", g_cursor_rec.img_calls, 1);
-  expect("cursor width", static_cast<int32_t>(g_cursor_rec.img_w), 128);
+  expect("cursor cropped width", static_cast<int32_t>(g_cursor_rec.img_w), 1);
+  expect("cursor cropped height", static_cast<int32_t>(g_cursor_rec.img_h), 1);
   expect("cursor pixel BGRA->RGBA",
          (g_cursor_rec.img_px0[0] == 0x33 && g_cursor_rec.img_px0[1] == 0x22 &&
           g_cursor_rec.img_px0[2] == 0x11 && g_cursor_rec.img_px0[3] == 0x44) ? 1 : 0,
          1);
   expect("cursor_pos x", g_cursor_rec.x, 100);
   expect("cursor_pos y", g_cursor_rec.y, 200);
+  expect("cursor_pos cropped w", static_cast<int32_t>(g_cursor_rec.w), 1);
   expect("cursor_pos fallback panel width", static_cast<int32_t>(g_cursor_rec.pw), 1170);
   expect("cursor_pos visible", g_cursor_rec.visible ? 1 : 0, 1);
 
@@ -4353,9 +4367,10 @@ int main() {
   expect("cursor move skipped unchanged image", g_cursor_rec.img_calls, 1);
   expect("cursor_pos updated x", g_cursor_rec.x, 120);
 
-  g_fake_cursor_bgra[sizeof g_fake_cursor_bgra - 1] ^= 1;
+  g_fake_cursor_bgra[128 * 128 * 4 - 1] ^= 1;
   expect("cursor redrawn in place", sendSwap(move_ids, c_dst2, 2), 0);
   expect("last pixel changed", g_cursor_rec.img_calls, 2);
+  expect("full 128x128 bounds when opposite corners non-zero", static_cast<int32_t>(g_cursor_rec.img_w), 128);
   g_fake_cursor_format = 0x52474241u;
   expect("same bytes as RGBA", sendSwap(move_ids, c_dst2, 2), 0);
   expect("cursor format changed", g_cursor_rec.img_calls, 3);
@@ -4368,6 +4383,115 @@ int main() {
   expect("padding ignored", g_cursor_rec.img_calls, 4);
   g_fake_cursor_width = 128;
   g_fake_cursor_format = 0x42475241u;
+
+  // 512x512 cursor surface: tight crop transmits only the visible glyph, edge-clamped
+  // shifts of the same glyph reuse the image with updated position, seed fast-path skips
+  // re-scanning unchanged CPU surfaces, and an all-transparent surface hides the cursor.
+  memset(g_fake_cursor_bgra, 0, sizeof g_fake_cursor_bgra);
+  g_fake_cursor_width = 512;
+  g_fake_cursor_height = 512;
+  g_fake_cursor_bpr = 512 * 4;
+  g_fake_cursor_seed = 10;
+  auto put_cursor_px = [&](uint32_t x, uint32_t y, uint8_t b, uint8_t g, uint8_t r, uint8_t a) {
+    size_t off = size_t{y} * g_fake_cursor_bpr + size_t{x} * 4;
+    g_fake_cursor_bgra[off] = b;
+    g_fake_cursor_bgra[off + 1] = g;
+    g_fake_cursor_bgra[off + 2] = r;
+    g_fake_cursor_bgra[off + 3] = a;
+  };
+  put_cursor_px(40, 60, 0x10, 0x20, 0x30, 0xFF);
+  put_cursor_px(43, 64, 0x40, 0x50, 0x60, 0xFF);
+  const int32_t c_dst512_a[4] = {1000, 500, 512, 512};
+  expect("512x512 cursor tight crop", sendSwap(move_ids, c_dst512_a, 2), 0);
+  expect("512x512 cursor image sent", g_cursor_rec.img_calls, 5);
+  expect("512x512 cropped width", static_cast<int32_t>(g_cursor_rec.img_w), 4);
+  expect("512x512 cropped height", static_cast<int32_t>(g_cursor_rec.img_h), 5);
+  expect("512x512 cropped x", g_cursor_rec.x, 1040);
+  expect("512x512 cropped y", g_cursor_rec.y, 560);
+  expect("512x512 cropped pos w", static_cast<int32_t>(g_cursor_rec.w), 4);
+  expect("512x512 cropped pos h", static_cast<int32_t>(g_cursor_rec.h), 5);
+
+  // Same seed: mutating pixels behind the back without bumping seed hits O(1) cache.
+  put_cursor_px(40, 60, 0xAA, 0xBB, 0xCC, 0xFF);
+  const int32_t c_dst512_b[4] = {1010, 505, 512, 512};
+  expect("512x512 unchanged seed fast-path", sendSwap(move_ids, c_dst512_b, 2), 0);
+  expect("seed fast-path skipped image upload", g_cursor_rec.img_calls, 5);
+  expect("seed fast-path moved cropped x", g_cursor_rec.x, 1050);
+  expect("seed fast-path moved cropped y", g_cursor_rec.y, 565);
+
+  // Edge-clamped shift: same glyph shifted inside 512x512 with bumped seed skips IDCB.
+  memset(g_fake_cursor_bgra, 0, sizeof g_fake_cursor_bgra);
+  put_cursor_px(200, 300, 0x10, 0x20, 0x30, 0xFF);
+  put_cursor_px(203, 304, 0x40, 0x50, 0x60, 0xFF);
+  g_fake_cursor_seed = 11;
+  expect("512x512 edge-clamped glyph shift", sendSwap(move_ids, c_dst512_a, 2), 0);
+  expect("edge-clamped identical glyph skipped image upload", g_cursor_rec.img_calls, 5);
+  expect("edge-clamped shifted x", g_cursor_rec.x, 1200);
+  expect("edge-clamped shifted y", g_cursor_rec.y, 800);
+
+  // GPU-backed surface with unchanged nonzero seed must bypass the CPU seed cache and upload.
+  const int cpu_reads_before_cpu = g_fake_cpu_reads_calls;
+  expect("CPU-only cursor skipped cpu_reads", sendSwap(move_ids, c_dst512_a, 2), 0);
+  expect("cpu_reads not called for CPU-only cursor", g_fake_cpu_reads_calls, cpu_reads_before_cpu);
+  g_fake_cursor_on_gpu = true;
+  put_cursor_px(200, 300, 0x55, 0x66, 0x77, 0xFF);
+  const int pos_before_gpu = g_cursor_rec.pos_calls;
+  expect("512x512 GPU-backed unchanged seed bypasses cache", sendSwap(move_ids, c_dst512_a, 2), 0);
+  expect("GPU-backed cursor called cpu_reads", g_fake_cpu_reads_calls, cpu_reads_before_cpu + 1);
+  expect("GPU-backed pixel change uploaded image", g_cursor_rec.img_calls, 6);
+  expect("GPU-backed pixel change emitted matching pos", g_cursor_rec.pos_calls, pos_before_gpu + 1);
+  expect("GPU-backed pixel BGRA->RGBA", g_cursor_rec.img_px0[0], 0x77);
+  g_fake_cursor_on_gpu = false;
+
+  // Padded-row tight crop with odd width and dirty padding bytes, plus negative dst coords.
+  g_fake_cursor_width = 127;
+  g_fake_cursor_height = 64;
+  g_fake_cursor_bpr = 520;  // 127*4 = 508 + 12 dirty padding bytes per row
+  g_fake_cursor_seed = 12;
+  memset(g_fake_cursor_bgra, 0, sizeof g_fake_cursor_bgra);
+  for (uint32_t y = 0; y < 64; ++y) {
+    memset(g_fake_cursor_bgra + y * 520 + 127 * 4, 0xEE, 12);
+  }
+  put_cursor_px(10, 5, 0x21, 0x43, 0x65, 0xFF);
+  put_cursor_px(126, 7, 0x87, 0xA9, 0xCB, 0xFF);
+  const int32_t c_dst_pad_neg[4] = {-5, -3, 127, 64};
+  expect("padded odd-width tight crop", sendSwap(move_ids, c_dst_pad_neg, 2), 0);
+  expect("padded tight crop width ignores row padding", static_cast<int32_t>(g_cursor_rec.img_w), 117);
+  expect("padded tight crop height", static_cast<int32_t>(g_cursor_rec.img_h), 3);
+  expect("padded tight crop negative dst x", g_cursor_rec.x, 5);
+  expect("padded tight crop negative dst y", g_cursor_rec.y, 2);
+
+  // Toggling crop true <-> false with identical (sid, seed) must invalidate the cropped cache.
+  const int img_before_scale = g_cursor_rec.img_calls;
+  const int32_t c_dst_scaled[4] = {20, 30, 254, 128};
+  expect("scaled cursor with same seed disables crop", sendSwap(move_ids, c_dst_scaled, 2), 0);
+  expect("scaled cursor uploaded full uncropped bitmap", g_cursor_rec.img_calls, img_before_scale + 1);
+  expect("scaled cursor full width", static_cast<int32_t>(g_cursor_rec.img_w), 127);
+  expect("scaled cursor full height", static_cast<int32_t>(g_cursor_rec.img_h), 64);
+  expect("scaled cursor dst w", static_cast<int32_t>(g_cursor_rec.w), 254);
+  expect("scaled cursor dst h", static_cast<int32_t>(g_cursor_rec.h), 128);
+  expect("returning to 1:1 with same seed re-crops", sendSwap(move_ids, c_dst_pad_neg, 2), 0);
+  expect("re-cropped cursor uploaded tight bitmap", g_cursor_rec.img_calls, img_before_scale + 2);
+  expect("re-cropped cursor width", static_cast<int32_t>(g_cursor_rec.img_w), 117);
+
+  // All-transparent cursor surface hides the hardware cursor.
+  g_fake_cursor_width = 512;
+  g_fake_cursor_height = 512;
+  g_fake_cursor_bpr = 512 * 4;
+  memset(g_fake_cursor_bgra, 0, sizeof g_fake_cursor_bgra);
+  g_fake_cursor_seed = 13;
+  expect("512x512 empty cursor hides", sendSwap(move_ids, c_dst512_a, 2), 0);
+  expect("empty cursor hidden", g_cursor_rec.visible ? 1 : 0, 0);
+
+  g_fake_cursor_width = 128;
+  g_fake_cursor_height = 128;
+  g_fake_cursor_bpr = 128 * 4;
+  g_fake_cursor_seed = 0;
+  g_fake_cursor_on_gpu = false;
+  g_fake_cursor_bgra[0] = 0x11;
+  g_fake_cursor_bgra[1] = 0x22;
+  g_fake_cursor_bgra[2] = 0x33;
+  g_fake_cursor_bgra[3] = 0x44;
 
   const uint32_t both_ids[5] = {4, 7, 9, 0, 0};
   expect("SwapEnd desktop and cursor", sendSwap(both_ids, c_dst1, 3), 0);

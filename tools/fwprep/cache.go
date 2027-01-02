@@ -959,6 +959,17 @@ var macCodePatches = []codePatch{
 	// unfocused Finder window stay bright. Read the color from the graphics state, as the
 	// caller (emit_filter) does: ldr x8, [x19, #0x2d8]; ldr d1, [x8, #0x20].
 	{addr: 0x18DEB6E6C, sum: "8827bb009e0a8b6285424166efa0775023ce98505b067fdfddf8131cb9ad65ca", words: []uint32{0xF9416E68, 0xFD401101}},
+
+	// QuartzCore's non-SCL hardware cursor path (CA_DISABLE_SCL_CURSOR=1) caps cursorSize
+	// and set_cursor_surface to 128x128 px. Rapid back-and-forth pointer motion triggers
+	// macOS "Shake mouse pointer to locate", scaling the cursor past 128x128 so SkyLight
+	// drops the hardware cursor and falls back to 120+ fps full-desktop Metal compositing.
+	// Raise the limit to 512x512 (matching Apple's SCL upper tier; ikernel and Android
+	// DisplayLink support up to 1024x1024): mov x8, #0x4080000000000000 (512.0) and
+	// mov w8, #0x200 (512) at both non-privacy-indicator size stores.
+	{addr: 0x18E0C8A64, sum: "fd596f24f98f6177a769434a6086043b75f6e166d744ce242edce06f0c2f96f6", words: []uint32{0xD2E81008}},
+	{addr: 0x18E0B55EC, sum: "68f275b64a4fc9ed9daa096833e39bc07ae5f2829aa4853eb74ee29d6ffc0518", words: []uint32{0x52804008}},
+	{addr: 0x18E0B5600, sum: "68f275b64a4fc9ed9daa096833e39bc07ae5f2829aa4853eb74ee29d6ffc0518", words: []uint32{0x52804008}},
 }
 
 // visionOS 27.2.1 (24N124, N301AP). Display compatibility and simulated input
@@ -1934,8 +1945,8 @@ func imageAddresses(main string, names []string) ([]uint64, error) {
 // mac-1: libmalloc fallback; mac-2: .resolve/33, umask perms, 8-bit FB, LaunchAgents prune;
 // mac-3: HW cursor (CAUseSWCursor=false); mac-4: admin group darwin; mac-5: native-size CoreUI symbols;
 // mac-6: opacity of vibrant text.
-// mac-7: back off BluetoothAudio HFP discovery.
-const macCachePatchVersion = "mac-7\n"
+// mac-7: back off BluetoothAudio HFP discovery; mac-8: 512x512 non-SCL HW cursor.
+const macCachePatchVersion = "mac-8\n"
 
 // The index still points at the old, empty symbols after upgrading CoreUI.
 // Drop only the generated indexes before login. IconServices reuses the shared
@@ -2131,7 +2142,7 @@ func refreshMacCachePatches(root string) error {
 	}
 	// mac-4 already has the data repairs. The code-only upgrades after it need not
 	// rewrite preferences or rebuild the launchd directories a second time.
-	if string(previous) != "mac-4\n" && string(previous) != "mac-5\n" && string(previous) != "mac-6\n" {
+	if string(previous) != "mac-4\n" && string(previous) != "mac-5\n" && string(previous) != "mac-6\n" && string(previous) != "mac-7\n" {
 		if err := repairMacOSData(root); err != nil {
 			return err
 		}
@@ -2149,7 +2160,7 @@ func refreshMacCachePatches(root string) error {
 				return nil // keep the old stamp so the retry state can be written next boot
 			}
 		}
-	case "mac-5\n":
+	case "mac-5\n", "mac-6\n", "mac-7\n":
 		// The indexes were invalidated by mac-5. Only retry a removal that failed then,
 		// as a boot without an upgrade does.
 		if _, err := refreshMacIconIndexes(root, false); err != nil {

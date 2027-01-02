@@ -294,9 +294,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         updateControls();
     };
     private final Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
-    private Bitmap cursorBitmap;  // guarded by lock (CPU fallback)
+    private final Object cursorPushLock = new Object();  // serializes DisplayLink.cursor* pushes (outside lock)
+    private Bitmap cursorBitmap;  // guarded by lock (lazily updated on CPU fallback inside draw())
+    private boolean cursorBitmapDirty;  // guarded by lock
     private byte[] cursorRgba;    // guarded by lock
     private int cursorImgW, cursorImgH;  // guarded by lock
+    private byte[] pendingCursorRgba;    // guarded by lock (staged until matching IDCP)
+    private int pendingCursorImgW, pendingCursorImgH;  // guarded by lock
     private int cursorX, cursorY, cursorW, cursorH, cursorPanelW, cursorPanelH;  // guarded by lock
     private boolean cursorVisible;  // guarded by lock
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -1472,8 +1476,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                                         c.drawBitmap(frame, frameMatrix, bitmapPaint);
                                     }
                                 }
-                                if (frame != null && panelOn && shown > 0 && canPose() && cursorVisible && cursorBitmap != null
+                                if (frame != null && panelOn && shown > 0 && canPose() && cursorVisible
+                                        && cursorRgba != null && cursorImgW > 0 && cursorImgH > 0
                                         && cursorPanelW > 0 && cursorPanelH > 0 && cursorW > 0 && cursorH > 0) {
+                                    if (cursorBitmapDirty || cursorBitmap == null
+                                            || cursorBitmap.getWidth() != cursorImgW
+                                            || cursorBitmap.getHeight() != cursorImgH) {
+                                        cursorBitmap = Bitmap.createBitmap(
+                                                cursorImgW, cursorImgH, Bitmap.Config.ARGB_8888);
+                                        cursorBitmap.copyPixelsFromBuffer(ByteBuffer.wrap(cursorRgba));
+                                        cursorBitmapDirty = false;
+                                    }
                                     float sx = screen.width() / cursorPanelW;
                                     float sy = screen.height() / cursorPanelH;
                                     RectF dst = new RectF(
@@ -1977,60 +1990,66 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     }
 
     private void syncCursorLayer() {
-        byte[] rgba;
-        int imgW, imgH, x, y, w, h, pw, ph;
-        boolean vis;
-        synchronized (lock) {
-            rgba = cursorRgba;
-            imgW = cursorImgW;
-            imgH = cursorImgH;
-            x = cursorX;
-            y = cursorY;
-            w = cursorW;
-            h = cursorH;
-            pw = cursorPanelW;
-            ph = cursorPanelH;
-            vis = cursorVisible;
+        synchronized (cursorPushLock) {
+            byte[] rgba;
+            int imgW, imgH, x, y, w, h, pw, ph;
+            boolean vis;
+            synchronized (lock) {
+                rgba = cursorRgba;
+                imgW = cursorImgW;
+                imgH = cursorImgH;
+                x = cursorX;
+                y = cursorY;
+                w = cursorW;
+                h = cursorH;
+                pw = cursorPanelW;
+                ph = cursorPanelH;
+                vis = cursorVisible;
+            }
+            DisplayLink.cursor(this, imgW, imgH, rgba, x, y, w, h, pw, ph, vis);
         }
-        if (rgba != null && imgW > 0 && imgH > 0) {
-            DisplayLink.cursorImage(this, imgW, imgH, rgba);
-        }
-        DisplayLink.cursorPos(this, x, y, w, h, pw, ph, vis);
     }
 
     @Override
     public void onCursorImage(int width, int height, ByteBuffer pixels) {
         byte[] rgba = java.util.Arrays.copyOf(pixels.array(), width * height * 4);
-        boolean cpu;
         synchronized (lock) {
-            cursorRgba = rgba;
-            cursorImgW = width;
-            cursorImgH = height;
-            if (cursorBitmap == null || cursorBitmap.getWidth() != width || cursorBitmap.getHeight() != height) {
-                cursorBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-            }
-            pixels.rewind();
-            cursorBitmap.copyPixelsFromBuffer(pixels);
-            cpu = frame != null && canPose();
+            pendingCursorRgba = rgba;
+            pendingCursorImgW = width;
+            pendingCursorImgH = height;
         }
-        DisplayLink.cursorImage(this, width, height, rgba);
-        if (cpu) draw();
     }
 
     @Override
     public void onCursorPos(int x, int y, int w, int h, int panelW, int panelH, boolean visible) {
         boolean cpu;
-        synchronized (lock) {
-            cursorX = x;
-            cursorY = y;
-            cursorW = w;
-            cursorH = h;
-            cursorPanelW = panelW;
-            cursorPanelH = panelH;
-            cursorVisible = visible;
-            cpu = frame != null && canPose();
+        synchronized (cursorPushLock) {
+            byte[] newRgba = null;
+            int imgW = 0, imgH = 0;
+            synchronized (lock) {
+                if (pendingCursorRgba != null) {
+                    newRgba = pendingCursorRgba;
+                    imgW = pendingCursorImgW;
+                    imgH = pendingCursorImgH;
+                    cursorRgba = pendingCursorRgba;
+                    cursorImgW = pendingCursorImgW;
+                    cursorImgH = pendingCursorImgH;
+                    cursorBitmapDirty = true;
+                    pendingCursorRgba = null;
+                    pendingCursorImgW = 0;
+                    pendingCursorImgH = 0;
+                }
+                cursorX = x;
+                cursorY = y;
+                cursorW = w;
+                cursorH = h;
+                cursorPanelW = panelW;
+                cursorPanelH = panelH;
+                cursorVisible = visible;
+                cpu = frame != null && canPose();
+            }
+            DisplayLink.cursor(this, imgW, imgH, newRgba, x, y, w, h, panelW, panelH, visible);
         }
-        DisplayLink.cursorPos(this, x, y, w, h, panelW, panelH, visible);
         if (cpu) draw();
     }
 
@@ -2193,7 +2212,17 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             if (isConnected && stats != null) stats.connection(android.os.SystemClock.elapsedRealtime());
             connected = isConnected;
             connectedAt = now;
-            if (!isConnected) cursorVisible = false;
+            if (!isConnected) {
+                cursorVisible = false;
+                cursorRgba = null;
+                cursorImgW = 0;
+                cursorImgH = 0;
+                cursorBitmap = null;
+                cursorBitmapDirty = false;
+                pendingCursorRgba = null;
+                pendingCursorImgW = 0;
+                pendingCursorImgH = 0;
+            }
             if (wasUp) downSince = now;
         }
         // Keep the last guest level across brief panel reconnects; a fresh IDPW updates it.
@@ -2206,7 +2235,11 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             postDelayed(next, readyAtLatest);
         }
         if (!isConnected) {
-            DisplayLink.cursorPos(this, 0, 0, 0, 0, 0, 0, false);
+            synchronized (cursorPushLock) {
+                boolean stillDown;
+                synchronized (lock) { stillDown = (link == source && !connected); }
+                if (stillDown) DisplayLink.cursorPos(this, 0, 0, 0, 0, 0, 0, false);
+            }
             // A deferred tap belongs to this connection. Don't complete
             // it on the next desktop if the finger is still down.
             if (mac) post(() -> {

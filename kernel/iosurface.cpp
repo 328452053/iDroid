@@ -68,6 +68,7 @@ static const BulkLayout& bulk() { return identity::older() ? kBulk18 : kBulk27; 
 // kStCpuWritten is nonzero once any CPU write lock or kernel CPU write has targeted the surface
 // (ordered seq_cst against kStOnGpu so a pre-existing writer never races with deferred zero-hole
 // GPU registration).
+constexpr uint64_t kStWriteLocks = kStatePage - 24;
 constexpr uint64_t kStCpuWritten = kStatePage - 16;
 constexpr uint64_t kStOnGpu = kStatePage - 8;
 
@@ -850,6 +851,12 @@ bool attach(uint32_t id, uint64_t alloc_size, bool create, Local* out, bool in_r
   return true;
 }
 
+std::atomic<uint32_t>* word(uint64_t base, uint64_t off) {
+  return reinterpret_cast<std::atomic<uint32_t>*>(base + off);
+}
+
+std::atomic<uint32_t>* word(const Local& l, uint64_t off) { return word(l.addr, off); }
+
 // Lets go of one reference to the mapping. A request's (pages_for_gpu) goes once: where the guest
 // let go too often and took it, registration_done finds none, and takes no other's.
 bool detach(uint32_t id, bool request = false) {
@@ -860,6 +867,7 @@ bool detach(uint32_t id, bool request = false) {
     --l.refs;
     if (request || l.refs < l.requests) --l.requests;
     if (l.refs > 0 || l.busy > 0) return true;
+    if (l.writers) word(l.addr, kStWriteLocks)->fetch_sub(l.writers, std::memory_order_seq_cst);
     vm::release(g_local[i].addr, g_local[i].len);
     g_local.erase(g_local.begin() + static_cast<long>(i));
     return true;
@@ -869,13 +877,19 @@ bool detach(uint32_t id, bool request = false) {
 
 enum class Access { Attachment, Read, LockWrite, UnlockWrite };
 
-uint64_t pin_local(uint32_t id, Access access) {
+uint64_t pin_local(uint32_t id, Access access, bool* unlocked_write = nullptr) {
   std::lock_guard<std::mutex> hold(g_local_lock);
   for (auto& l : g_local) {
     if (l.id != id) continue;
     if (access != Access::Attachment && l.refs <= 0) return 0;
-    if (access == Access::LockWrite && l.writers != UINT32_MAX) ++l.writers;
-    if (access == Access::UnlockWrite && l.writers) --l.writers;
+    if (access == Access::LockWrite && l.writers != UINT32_MAX) {
+      ++l.writers;
+      word(l.addr, kStWriteLocks)->fetch_add(1, std::memory_order_seq_cst);
+    }
+    if (access == Access::UnlockWrite && l.writers) {
+      --l.writers;
+      if (unlocked_write) *unlocked_write = true;
+    }
     ++l.busy;
     return l.addr;
   }
@@ -888,6 +902,8 @@ void unpin_local(uint32_t id) {
     if (g_local[i].id != id) continue;
     if (g_local[i].busy > 0) --g_local[i].busy;
     if (g_local[i].refs <= 0 && g_local[i].busy == 0) {
+      if (g_local[i].writers)
+        word(g_local[i].addr, kStWriteLocks)->fetch_sub(g_local[i].writers, std::memory_order_seq_cst);
       vm::release(g_local[i].addr, g_local[i].len);
       g_local.erase(g_local.begin() + static_cast<long>(i));
     }
@@ -899,7 +915,10 @@ void undo_lock_write(uint32_t id) {
   std::lock_guard<std::mutex> hold(g_local_lock);
   for (auto& l : g_local) {
     if (l.id != id) continue;
-    if (l.writers) --l.writers;
+    if (l.writers) {
+      --l.writers;
+      word(l.addr, kStWriteLocks)->fetch_sub(1, std::memory_order_seq_cst);
+    }
     return;
   }
 }
@@ -1136,12 +1155,6 @@ void reply(const Props& p, uint32_t id, const Local& l, std::vector<uint8_t>& ou
   }
 }
 
-std::atomic<uint32_t>* word(uint64_t base, uint64_t off) {
-  return reinterpret_cast<std::atomic<uint32_t>*>(base + off);
-}
-
-std::atomic<uint32_t>* word(const Local& l, uint64_t off) { return word(l.addr, off); }
-
 shm::Lock& kv_lock_for(uint32_t id) {
   return g->kv_locks[id & (kKvLockStripes - 1)].lock;
 }
@@ -1181,11 +1194,13 @@ struct SurfacePin {
   uint32_t id;
   bool pinned;
   bool local_pinned;
+  bool unlocked_write;
   uint64_t state_addr;
   void* temp_state;
 
   explicit SurfacePin(uint32_t id_, Access access = Access::Attachment)
-      : id(id_), pinned(false), local_pinned(false), state_addr(0), temp_state(nullptr) {
+      : id(id_), pinned(false), local_pinned(false), unlocked_write(false), state_addr(0),
+        temp_state(nullptr) {
     bool in_ram = false;
     uint64_t ram_at = 0;
     {
@@ -1200,7 +1215,7 @@ struct SurfacePin {
       }
     }
     if (!pinned) return;
-    state_addr = pin_local(id, access);
+    state_addr = pin_local(id, access, &unlocked_write);
     if (state_addr) {
       local_pinned = true;
     } else if (access == Access::Attachment) {
@@ -1211,6 +1226,8 @@ struct SurfacePin {
   }
 
   ~SurfacePin() {
+    if (unlocked_write && state_addr)
+      word(state_addr, kStWriteLocks)->fetch_sub(1, std::memory_order_seq_cst);
     if (local_pinned) unpin_local(id);
     else if (temp_state) munmap(temp_state, kStatePage);
     if (pinned) drop_global(id, true);
@@ -2020,6 +2037,11 @@ bool hold(uint32_t id, Props* layout_out, void** base) {
     shm::Hold h(g->lock);  // change_bulk_attachments writes it
     p.matrix = *reinterpret_cast<const uint8_t*>(l.addr + bulk().state + kBulkMatrix);
   }
+  const uint32_t seed1 = word(l, kStSeed)->load(std::memory_order_seq_cst);
+  const uint32_t write_locks = word(l, kStWriteLocks)->load(std::memory_order_seq_cst);
+  const uint32_t seed2 = word(l, kStSeed)->load(std::memory_order_seq_cst);
+  p.seed = (write_locks == 0 && seed1 == seed2) ? seed1 : 0;
+  p.on_gpu = word(l, kStOnGpu)->load(std::memory_order_acquire) != 0;
   *layout_out = p;
   *base = reinterpret_cast<void*>(l.addr + kStatePage);
   return true;

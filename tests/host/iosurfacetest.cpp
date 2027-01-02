@@ -3348,6 +3348,53 @@ int main() {
       }
       check(ok_rounds == 2000, "concurrent detach with trap(0/1), bulk, cpu_reads/writes stays safe");
     }
+    // iosurface::hold() must suppress seed while a write lock is active and expose the
+    // incremented seed once the write lock is released (read-only locks keep seed valid).
+    {
+      iosurface::Props hp{};
+      hp.width = 4;
+      hp.height = 4;
+      hp.pixel_format = 0x42475241;  // 'BGRA'
+      hp.bytes_per_row = 16;
+      hp.alloc_size = 64;
+      std::vector<uint64_t> out;
+      std::vector<uint8_t> made;
+      check(iosurface::method(0, {}, "", &hp, out, made) == 0 && made.size() >= 0x1c,
+            "create surface for hold() write-lock seed test");
+      uint32_t id = 0;
+      memcpy(&id, made.data() + 0x18, 4);
+      iosurface::Props lay{};
+      void* base = nullptr;
+      check(iosurface::hold(id, &lay, &base) && lay.seed == 1 && !lay.on_gpu,
+            "hold() returns initial seed=1 and on_gpu=false before locks");
+      iosurface::unhold(id);
+
+      const uint64_t rlock[6] = {id, 1, 0};
+      const uint64_t wlock[6] = {id, 0, 0};
+      check(iosurface::trap(2, rlock) == 0, "read-only lock succeeds");
+      check(iosurface::hold(id, &lay, &base) && lay.seed == 1,
+            "hold() keeps seed valid during read-only lock");
+      iosurface::unhold(id);
+      check(iosurface::trap(3, rlock) == 0, "read-only unlock succeeds");
+
+      check(iosurface::trap(2, wlock) == 0, "write lock succeeds");
+      check(iosurface::hold(id, &lay, &base) && lay.seed == 0,
+            "hold() suppresses seed (0) while write lock is held");
+      iosurface::unhold(id);
+
+      check(iosurface::trap(3, wlock) == 0, "write unlock succeeds");
+      check(iosurface::hold(id, &lay, &base) && lay.seed == 2 && !lay.on_gpu,
+            "hold() exposes incremented seed=2 after write unlock");
+      iosurface::unhold(id);
+
+      iosurface::cpu_writes(id);
+      check(iosurface::hold(id, &lay, &base) && lay.seed == 3,
+            "hold() observes seed=3 after cpu_writes()");
+      iosurface::unhold(id);
+
+      const uint64_t rel[6] = {id};
+      iosurface::trap(5, rel);
+    }
     rmdir(path::g_shm_dir);
   }
 

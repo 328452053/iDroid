@@ -184,6 +184,7 @@ std::vector<uint8_t> g_cursor_rgba;  // under g_lock
 uint32_t g_cursor_pos_seq = 0;  // under g_lock
 std::atomic<uint64_t> g_cursor_tick{0};  // last visible cursor update, monotonic microseconds
 uint32_t g_cursor_pos_hdr[3] = {};  // under g_lock
+std::atomic<void (*)(uint32_t, uint32_t)> g_cursor_img_after_hdr_hook{nullptr};
 uint32_t g_color_seq = 0;  // under g_lock; 0 until the display is given a colour matrix
 float g_color_matrix[9] = {};  // under g_lock
 // A client of the panel link: the app that shows the panel, a tool beside it (tools/panel.py).
@@ -640,6 +641,8 @@ void* serve_client(void* arg) {
   };
   while (true) {
     uint32_t hdr[4] = {};
+    uint32_t cursor_pos_hdr[4] = {};
+    bool send_cursor_pos_after_img = false;
     std::vector<uint8_t> cursor_copy;
     bool gone = false;
     bool power_changed = false;
@@ -718,6 +721,14 @@ void* serve_client(void* arg) {
       hdr[2] = g_cursor_h;
       hdr[3] = sent_cursor_img;
       cursor_copy = g_cursor_rgba;
+      if (sent_cursor_pos != g_cursor_pos_seq) {
+        sent_cursor_pos = g_cursor_pos_seq;
+        cursor_pos_hdr[0] = kCursorPosMagic;
+        cursor_pos_hdr[1] = g_cursor_pos_hdr[0];
+        cursor_pos_hdr[2] = g_cursor_pos_hdr[1];
+        cursor_pos_hdr[3] = g_cursor_pos_hdr[2];
+        send_cursor_pos_after_img = true;
+      }
     } else if (cursor_pos_changed) {
       sent_cursor_pos = g_cursor_pos_seq;
       hdr[0] = kCursorPosMagic;
@@ -776,8 +787,11 @@ void* serve_client(void* arg) {
       continue;
     }
     if (cursor_img) {
-      if (!write_all(fd, hdr, sizeof hdr) ||
-          (!cursor_copy.empty() && !write_all(fd, cursor_copy.data(), cursor_copy.size())))
+      if (!write_all(fd, hdr, sizeof hdr)) break;
+      if (auto hook = g_cursor_img_after_hdr_hook.load(std::memory_order_acquire))
+        hook(hdr[1], hdr[2]);
+      if ((!cursor_copy.empty() && !write_all(fd, cursor_copy.data(), cursor_copy.size())) ||
+          (send_cursor_pos_after_img && !write_all(fd, cursor_pos_hdr, sizeof cursor_pos_hdr)))
         break;
       continue;
     }
@@ -2348,7 +2362,7 @@ void cursor_image(uint32_t width, uint32_t height, const uint8_t* rgba) {
   g_cursor_w = width;
   g_cursor_h = height;
   g_cursor_rgba.assign(rgba, rgba + bytes);
-  ++g_cursor_img_seq;
+  if (++g_cursor_img_seq == 0) g_cursor_img_seq = 1;
   pthread_cond_broadcast(&g_cond);
   pthread_mutex_unlock(&g_lock);
 }
@@ -2365,30 +2379,59 @@ void color_matrix(const float m[9]) {
   pthread_mutex_unlock(&g_lock);
 }
 
-void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t panel_w, uint32_t panel_h,
-                bool visible) {
-  if (!served()) return;
-  start();
+static void pack_cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t panel_w,
+                            uint32_t panel_h, bool visible, uint32_t out[3]) {
   auto clamp_i16 = [](int32_t v) -> uint32_t {
     if (v < -32768) v = -32768;
     if (v > 32767) v = 32767;
     return static_cast<uint16_t>(static_cast<int16_t>(v));
   };
-  const uint32_t h0 = clamp_i16(x) | (clamp_i16(y) << 16);
-  const uint32_t h1 = visible ? ((w & 0xFFFFu) | ((h & 0xFFFFu) << 16)) : 0u;
-  const uint32_t h2 = (visible ? 0x80000000u : 0u) | (panel_w & 0xFFFFu) | ((panel_h & 0x7FFFu) << 16);
+  out[0] = clamp_i16(x) | (clamp_i16(y) << 16);
+  out[1] = visible ? ((w & 0xFFFFu) | ((h & 0xFFFFu) << 16)) : 0u;
+  out[2] = (visible ? 0x80000000u : 0u) | (panel_w & 0xFFFFu) | ((panel_h & 0x7FFFu) << 16);
+}
+
+void cursor_pos(int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t panel_w, uint32_t panel_h,
+                bool visible) {
+  if (!served()) return;
+  start();
+  uint32_t hdr[3];
+  pack_cursor_pos(x, y, w, h, panel_w, panel_h, visible, hdr);
   pthread_mutex_lock(&g_lock);
   const bool same = g_cursor_pos_seq != 0 &&
-                    g_cursor_pos_hdr[0] == h0 && g_cursor_pos_hdr[1] == h1 && g_cursor_pos_hdr[2] == h2;
+                    g_cursor_pos_hdr[0] == hdr[0] && g_cursor_pos_hdr[1] == hdr[1] &&
+                    g_cursor_pos_hdr[2] == hdr[2];
   if (!same) {
-    g_cursor_pos_hdr[0] = h0;
-    g_cursor_pos_hdr[1] = h1;
-    g_cursor_pos_hdr[2] = h2;
-    ++g_cursor_pos_seq;
+    memcpy(g_cursor_pos_hdr, hdr, sizeof hdr);
+    if (++g_cursor_pos_seq == 0) g_cursor_pos_seq = 1;
     g_cursor_tick.store(visible ? now_us() : 0, std::memory_order_relaxed);
     pthread_cond_broadcast(&g_cond);
   }
   pthread_mutex_unlock(&g_lock);
+}
+
+void cursor_update(uint32_t img_w, uint32_t img_h, const uint8_t* rgba, int32_t x, int32_t y,
+                   uint32_t dst_w, uint32_t dst_h, uint32_t panel_w, uint32_t panel_h,
+                   bool visible) {
+  if (!served() || !img_w || !img_h || img_w > 1024 || img_h > 1024 || !rgba) return;
+  start();
+  const size_t bytes = static_cast<size_t>(img_w) * img_h * 4;
+  uint32_t hdr[3];
+  pack_cursor_pos(x, y, dst_w, dst_h, panel_w, panel_h, visible, hdr);
+  pthread_mutex_lock(&g_lock);
+  g_cursor_w = img_w;
+  g_cursor_h = img_h;
+  g_cursor_rgba.assign(rgba, rgba + bytes);
+  if (++g_cursor_img_seq == 0) g_cursor_img_seq = 1;
+  memcpy(g_cursor_pos_hdr, hdr, sizeof hdr);
+  if (++g_cursor_pos_seq == 0) g_cursor_pos_seq = 1;
+  g_cursor_tick.store(visible ? now_us() : 0, std::memory_order_relaxed);
+  pthread_cond_broadcast(&g_cond);
+  pthread_mutex_unlock(&g_lock);
+}
+
+void set_cursor_image_after_header_hook_for_test(void (*hook)(uint32_t width, uint32_t height)) {
+  g_cursor_img_after_hdr_hook.store(hook, std::memory_order_release);
 }
 
 bool is_internal_fd(int fd) {
