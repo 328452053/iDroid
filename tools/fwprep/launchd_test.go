@@ -175,8 +175,9 @@ func TestDNSJob(t *testing.T) {
 // v39 still disabled mediaanalysisd (#3703).
 // v40 kept com.apple.icloud.fmflocatord. v41 still disabled fitcore (Fitness stayed black).
 // v43 disabled callservicesd, including its CallKit services (#2609).
+// v45 still stripped the tasks for Health's first cloud restore (#5875).
 func TestJobRepruneOldRoot(t *testing.T) {
-	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", "p1-2-v20\n", "p1-2-v21\n", "p1-2-v22\n", "p1-2-v23\n", "p1-2-v24\n", "p1-2-v25\n", "p1-2-v26\n", "p1-2-v27\n", "p1-2-v29\n", "p1-2-v30\n", "p1-2-v36\n", "p1-2-v36-noapp\n", "p1-2-v37\n", "p1-2-v38\n", "p1-2-v39\n", "p1-2-v39-noapp\n", "p1-2-v40\n", "p1-2-v41\n", "p1-2-v41-noapp\n", "p1-2-v43\n", "p1-2-v43-noapp\n", ""} {
+	for _, stamp := range []string{"p1-2-v3\n", "p1-2-v7\n", "p1-2-v10\n", "p1-2-v11\n", "p1-2-v12\n", "p1-2-v13\n", "p1-2-v14\n", "p1-2-v15\n", "p1-2-v16\n", "p1-2-v17\n", "p1-2-v18\n", "p1-2-v19\n", "p1-2-v20\n", "p1-2-v21\n", "p1-2-v22\n", "p1-2-v23\n", "p1-2-v24\n", "p1-2-v25\n", "p1-2-v26\n", "p1-2-v27\n", "p1-2-v29\n", "p1-2-v30\n", "p1-2-v36\n", "p1-2-v36-noapp\n", "p1-2-v37\n", "p1-2-v38\n", "p1-2-v39\n", "p1-2-v39-noapp\n", "p1-2-v40\n", "p1-2-v41\n", "p1-2-v41-noapp\n", "p1-2-v43\n", "p1-2-v43-noapp\n", "p1-2-v45\n", "p1-2-v45-noapp\n", ""} {
 		name := strings.TrimSpace(stamp)
 		if name == "" {
 			name = "unstamped"
@@ -359,6 +360,15 @@ func repruneRoot(t *testing.T, stamp string, fresh, brokenApp bool) {
 			"Label": "com.apple.chronod", "RunAtLoad": true,
 			"MachServices": map[string]any{"com.apple.chronoservices": true}},
 	}
+	const health = "com.apple.healthd"
+	healthJob := map[string]any{"Label": health, "MachServices": map[string]any{"com.apple.healthd.server": true}}
+	firmwareHealth := maps.Clone(healthJob)
+	firmwareHealth["RunAtLoad"], firmwareHealth["KeepAlive"] = true, true
+	activities := healthRestoreTasks()
+	activities["com.apple.healthd.sync.cloud.periodic"] = map[string]any{"RepeatingTask": map[string]any{}}
+	activities["com.apple.healthd.sync.cloud.restore"] = map[string]any{"NonRepeatingTask": map[string]any{}}
+	firmwareHealth["LaunchEvents"] = map[string]any{"com.apple.alarm": true, "com.apple.bg.system.task": activities}
+	original[jobKey(health)] = firmwareHealth
 	overrides := map[string]any{
 		"com.apple.chronod":                       true,
 		"com.apple.osanalytics.osanalyticshelper": true,
@@ -424,7 +434,7 @@ func repruneRoot(t *testing.T, stamp string, fresh, brokenApp bool) {
 	if !fresh {
 		// 旧根目录的缓存已被裁剪，原始固件只保存在 .orig 中。
 		// Keep a native job so a missing version bump cannot pass by recovering an empty cache.
-		live := map[string]any{chronodKey: original[chronodKey]}
+		live := map[string]any{chronodKey: original[chronodKey], jobKey(health): healthJob}
 		if err := writePlist(cache, map[string]any{"LaunchDaemons": live, "AppExtensions": map[string]any{}}); err != nil {
 			t.Fatal(err)
 		}
@@ -476,6 +486,10 @@ func repruneRoot(t *testing.T, stamp string, fresh, brokenApp bool) {
 	}
 	if got := jobs[jobKey("com.apple.osanalytics.osanalyticshelper")]; !reflect.DeepEqual(got, osanalytics) {
 		t.Errorf("osanalyticshelper job = %#v, want original events and Mach services", got)
+	}
+	healthJob["LaunchEvents"] = map[string]any{"com.apple.bg.system.task": healthRestoreTasks()}
+	if got := jobs[jobKey(health)]; !reflect.DeepEqual(got, healthJob) {
+		t.Errorf("healthd job = %#v, want its Mach service and only the two restore tasks", got)
 	}
 	for _, label := range onDemand {
 		want := map[string]any{"Label": label, "MachServices": map[string]any{serviceName(label): true}}
@@ -1353,6 +1367,51 @@ func TestBookassetdReenabled(t *testing.T) {
 		if _, present := job[eager]; present {
 			t.Errorf("%s kept eager key %s after prune", label, eager)
 		}
+	}
+}
+
+func healthRestoreTasks() map[string]any {
+	const update = "com.apple.healthd.post-install-update.fastpass"
+	return map[string]any{
+		update: map[string]any{
+			"NonRepeatingTask": map[string]any{"FastPassTask": map[string]any{}},
+			"PostInstall":      true,
+		},
+		"com.apple.healthd.sync.cloud.initial-restore.fastpass": map[string]any{
+			"NonRepeatingTask":                       map[string]any{"FastPassTask": map[string]any{"ProcessingTaskIdentifiers": []any{"example"}}},
+			"Dependencies":                           []any{map[string]any{"DependencyIdentifier": update}},
+			"RequiresInexpensiveNetworkConnectivity": true,
+			"RequiresProtectionClass":                "B",
+		},
+	}
+}
+
+func TestHealthRestoreScope(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		watch, tv, vision bool
+	}{
+		{name: "watchOS", watch: true},
+		{name: "tvOS", tv: true},
+		{name: "visionOS", vision: true},
+		{name: "missing prerequisite"},
+		{name: "repeating prerequisite"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tasks := healthRestoreTasks()
+			const update = "com.apple.healthd.post-install-update.fastpass"
+			switch tc.name {
+			case "missing prerequisite":
+				delete(tasks, update)
+			case "repeating prerequisite":
+				tasks[update] = map[string]any{"RepeatingTask": map[string]any{}}
+			}
+			job := map[string]any{"Label": "com.apple.healthd", "LaunchEvents": map[string]any{"com.apple.bg.system.task": tasks}}
+			pruneSystemJobs(map[string]any{"LaunchDaemons": map[string]any{"health": job}}, tc.watch, true, tc.tv, tc.vision)
+			if job["LaunchEvents"] != nil {
+				t.Errorf("unexpected Health events: %#v", job["LaunchEvents"])
+			}
+		})
 	}
 }
 
