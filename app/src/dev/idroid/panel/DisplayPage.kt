@@ -218,7 +218,14 @@ internal class DisplayPage(a: SettingsActivity) : SettingsPage(a) {
         val cap = MacDesktop.selectedLocalResolutionIndex(caps, Device.MacResolutionCap.current(a).maxWidth, w, h, dpi)
         val sizes = caps.map {
             val (x, y) = MacDesktop.resolveLocalGeometry(it, w, h, dpi, turned == Device.MacOrientation.PORTRAIT)
-            Option(if (it == 0) text(R.string.settings_mac_resolution_auto_detail, "$x×$y") else "$x×$y")
+            when (it) {
+                MacDesktop.LOCAL_AUTO_CAP -> Option(text(R.string.settings_mac_resolution_auto_detail, "$x×$y"))
+                MacDesktop.LOCAL_NATIVE_CAP -> Option(
+                    text(R.string.settings_mac_resolution_native_detail, "$x×$y"),
+                    text(R.string.settings_mac_resolution_native_note),
+                )
+                else -> Option("$x×$y")
+            }
         }
         return Section(
             header = text(R.string.phone_display),
@@ -231,7 +238,7 @@ internal class DisplayPage(a: SettingsActivity) : SettingsPage(a) {
                 ) { orientations[it].save(a); a.changed() },
                 ChoiceItem(
                     text(R.string.settings_mac_resolution), elsewhere ?: sizes[cap].label, { sizes }, cap,
-                    enabled = elsewhere == null, keywords = "display resolution scale dpi 分辨率 缩放 显示",
+                    enabled = elsewhere == null, keywords = "display resolution scale dpi native 4k 分辨率 缩放 显示 原生",
                 ) { Device.MacResolutionCap.fromMaxWidth(caps[it]).save(a); a.changed() },
             ),
         )

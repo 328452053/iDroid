@@ -3204,6 +3204,9 @@ func macScaleResolutions(w, h uint32) [][2]uint32 {
 			candidates = append(candidates, [2]uint32{evenRound(w, f[0], f[1]), evenRound(h, f[0], f[1])})
 		}
 	}
+	// Always include the panel's own pixel size so high-resolution 3:2, 4:3, and 16:10
+	// panels larger than the fixed table entries still expose their native 2.0x HiDPI mode.
+	candidates = append(candidates, [2]uint32{w, h})
 	seen := map[[2]uint32]bool{}
 	out := make([][2]uint32, 0, len(candidates))
 	for _, r := range candidates {
