@@ -313,6 +313,8 @@ const Entry kEntries[] = {
     {"kern.idroid.tweaks", {0}, [] { return i32(proc::g_tweaks_enabled && !proc::safe_mode_active()); }},
     {"kern.idroid.bluetooth", {0}, [] { return i32(bluetooth::socket_path != nullptr); }},
     {"security.mac.sandbox.sentinel", {0}, [] { return str(".sb-00000000"); }},
+    // getdomainname(3) reads KERN_NISDOMAINNAME. No NIS domain is configured.
+    {"kern.nisdomainname", {1, 22}, [] { return str(""); }},
 };
 constexpr int kCount = sizeof kEntries / sizeof kEntries[0];
 constexpr int kSyntheticBase = 0x1000;  // OIDs {kSyntheticBase + index}
@@ -421,6 +423,13 @@ Sys read_value(const Entry& e, uint64_t oldp, uint64_t oldlenp) {
   uint64_t l = len;
   if (!copy_out(oldlenp, &l, 8)) return Sys::fail(d::EFAULT_);
   return Sys::ok();
+}
+
+Sys access_entry(const Entry& e, const uint64_t* a) {
+  if (!a[4]) return read_value(e, a[2], a[3]);
+  // The NIS domain is fixed. Never report that a change to it succeeded.
+  if (!strcmp(e.name, "kern.nisdomainname")) return Sys::fail(d::EPERM_);
+  return Sys::ok();  // Other static entries accept and ignore writes.
 }
 
 // Values the guest sets for names this table does not know (hw.mempath, ...): kept so
@@ -1036,8 +1045,7 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
     ILOG(kMissing, "sysctl oid %d.%d (%u)", n > 0 ? name[0] : -1, n > 1 ? name[1] : -1, n);
     return Sys::fail(d::ENOENT_);
   }
-  if (a[4]) return Sys::ok();  // writes are accepted and ignored
-  return read_value(*e, a[2], a[3]);
+  return access_entry(*e, a);
 }
 
 // sysctlbyname(const char* name, size_t namelen, void* oldp, size_t* oldlenp, void* newp, size_t newlen)
@@ -1091,8 +1099,7 @@ Sys sysctlbyname(Ctx& c, const uint64_t* a) {
     ILOG(kMissing, "sysctlbyname %.*s", static_cast<int>(a[1]), nm);
     return Sys::fail(d::ENOENT_);
   }
-  if (a[4]) return Sys::ok();
-  return read_value(*e, a[2], a[3]);
+  return access_entry(*e, a);
 }
 
 void init_boot_session() {
