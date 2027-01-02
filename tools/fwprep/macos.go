@@ -821,6 +821,10 @@ var macDisabledDaemons = map[string]bool{
 	"com.apple.sirittsd":                         true,
 	"com.apple.SiriTTSTrainingAgent":             true,
 	"com.apple.sysextd":                          true,
+	// No EndpointSecurityDriver kext exists under ikernel (and ES syscalls return ENOSYS);
+	// without pruning, a boot Mach message leaves endpointsecurityd timing out after 30 s
+	// and exiting with exit(35) in a continuous respawn loop, and SIP clears runtime disables.
+	"com.apple.endpointsecurity.endpointsecurityd": true,
 	"com.apple.mdmclient.daemon":                 true,
 	"com.apple.mdmclient.daemon.runatboot":       true,
 	"com.apple.metadata.mds":                     true,
@@ -944,6 +948,11 @@ var macDisabledAgents = map[string]bool{
 	"com.apple.AirPlayUIAgent":                               true,
 	"com.apple.rapportd":                                     true,
 	"com.apple.audioaccessoryd":                              true,
+	// On macOS, /System/Library/CoreServices/audioaccessoryd is launched by
+	// com.apple.cloudpaird.plist under Label com.apple.BTServer.cloudpairing.
+	"com.apple.cloudpaird":                                   true,
+	"com.apple.BTServer.cloudpairing":                        true,
+	"com.apple.accessibility.heard":                          true,
 	"com.apple.routined":                                     true,
 	"com.apple.amsaccountsd":                                 true,
 	"com.apple.amsengagementd":                               true,
@@ -990,6 +999,9 @@ var macDisabledAgents = map[string]bool{
 	"com.apple.GameController.gamecontrolleragentd":          true,
 	"com.apple.spindump_agent":                               true,
 	"com.apple.symptomsd-diag.agent":                         true,
+	"com.apple.analyticsagent":                               true,
+	"com.apple.diagnostics_agent":                            true,
+	"com.apple.metrickitd":                                   true,
 	"com.apple.accessibility.axassetsd":                      true,
 }
 
@@ -1005,7 +1017,7 @@ func macJobProgram(job map[string]any) string {
 	return ""
 }
 
-const macLaunchdPruneVersion = "mac-22\n"
+const macLaunchdPruneVersion = "mac-23\n"
 
 func hasMacAppCryptex(root string) bool {
 	_, err := os.Stat(filepath.Join(root, "System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/Info.plist"))

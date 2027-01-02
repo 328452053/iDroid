@@ -5885,3 +5885,281 @@ func TestMacLaunchdPruneDisablesMdwrite(t *testing.T) {
 		assertPruned(t, root)
 	})
 }
+
+// TestMacLaunchdPruneDisablesEndpointSecurityAndDeadAgents verifies both fresh pruning
+// and mac-22 upgrade refresh remove endpointsecurityd (which otherwise respawns every
+// 30 s with exit(35) waiting for EndpointSecurityDriver), audioaccessoryd's actual macOS
+// cloudpaird / BTServer.cloudpairing agent, heard, and telemetry/diagnostic agents whose
+// backend daemons are already pruned, while keeping mobileactivationd and unrelated
+// on-demand jobs intact.
+func TestMacLaunchdPruneDisablesEndpointSecurityAndDeadAgents(t *testing.T) {
+	if !macDisabledDaemons["com.apple.endpointsecurity.endpointsecurityd"] {
+		t.Fatal("com.apple.endpointsecurity.endpointsecurityd must be in macDisabledDaemons")
+	}
+	for _, label := range []string{
+		"com.apple.cloudpaird",
+		"com.apple.BTServer.cloudpairing",
+		"com.apple.accessibility.heard",
+		"com.apple.analyticsagent",
+		"com.apple.diagnostics_agent",
+		"com.apple.metrickitd",
+	} {
+		if !macDisabledAgents[label] {
+			t.Fatalf("%s must be in macDisabledAgents", label)
+		}
+	}
+
+	const (
+		esKey        = "/System/Library/LaunchDaemons/com.apple.endpointsecurity.endpointsecurityd.plist"
+		mobileActKey = "/System/Library/LaunchDaemons/com.apple.mobileactivationd.plist"
+		cloudpairKey = "/System/Library/LaunchAgents/com.apple.cloudpaird.plist"
+		heardKey     = "/System/Library/LaunchAgents/com.apple.accessibility.heard.plist"
+		diagKey      = "/System/Library/LaunchAgents/com.apple.diagnostics_agent.plist"
+		metrickitKey = "/System/Library/LaunchAgents/com.apple.metrickitd.plist"
+		analyticsKey = "/System/Library/LaunchAgents/com.apple.analyticsagent.plist"
+		unrelatedKey = "/System/Library/LaunchAgents/com.apple.example.ondemand.plist"
+	)
+
+	makeFixture := func(t *testing.T) (string, map[string]map[string]any, map[string]map[string]any) {
+		t.Helper()
+		root := t.TempDir()
+		for _, rel := range []string{
+			"System/Library/xpc",
+			"System/Library/LaunchDaemons",
+			"System/Library/LaunchAgents",
+		} {
+			if err := os.MkdirAll(filepath.Join(root, rel), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, prog := range []string{
+			"usr/libexec/endpointsecurityd",
+			"usr/libexec/mobileactivationd",
+			"System/Library/CoreServices/audioaccessoryd",
+			"System/Library/PrivateFrameworks/HearingCore.framework/heard",
+			"System/Library/CoreServices/diagnostics_agent",
+			"usr/libexec/metrickitd",
+			"System/Library/CoreServices/analyticsagent",
+			"usr/libexec/example-ondemand",
+		} {
+			if err := os.MkdirAll(filepath.Join(root, filepath.Dir(prog)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, prog), []byte("binary"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		daemons := map[string]map[string]any{
+			"com.apple.endpointsecurity.endpointsecurityd.plist": {
+				"Label":            "com.apple.endpointsecurity.endpointsecurityd",
+				"Program":          "/usr/libexec/endpointsecurityd",
+				"ProgramArguments": []any{"endpointsecurityd"},
+				"MachServices": map[string]any{
+					"com.apple.endpointsecurity.endpointsecurityd.xpc": true,
+				},
+			},
+			"com.apple.mobileactivationd.plist": {
+				"Label":        "com.apple.mobileactivationd",
+				"Program":      "/usr/libexec/mobileactivationd",
+				"RunAtLoad":    true,
+				"MachServices": map[string]any{"com.apple.mobileactivationd": true},
+			},
+		}
+		agents := map[string]map[string]any{
+			"com.apple.cloudpaird.plist": {
+				"Label":        "com.apple.BTServer.cloudpairing",
+				"Program":      "/System/Library/CoreServices/audioaccessoryd",
+				"MachServices": map[string]any{"com.apple.BTServer.cloudpairing": true},
+			},
+			"com.apple.accessibility.heard.plist": {
+				"Label":        "com.apple.accessibility.heard",
+				"Program":      "/System/Library/PrivateFrameworks/HearingCore.framework/heard",
+				"MachServices": map[string]any{"com.apple.accessibility.heard": true},
+			},
+			"com.apple.diagnostics_agent.plist": {
+				"Label":        "com.apple.diagnostics_agent",
+				"Program":      "/System/Library/CoreServices/diagnostics_agent",
+				"MachServices": map[string]any{"com.apple.diagnostics_agent": true},
+			},
+			"com.apple.metrickitd.plist": {
+				"Label":        "com.apple.metrickitd",
+				"Program":      "/usr/libexec/metrickitd",
+				"MachServices": map[string]any{"com.apple.metrickitd": true},
+			},
+			"com.apple.analyticsagent.plist": {
+				"Label":        "com.apple.analyticsagent",
+				"Program":      "/System/Library/CoreServices/analyticsagent",
+				"MachServices": map[string]any{"com.apple.analyticsagent": true},
+			},
+			"com.apple.example.ondemand.plist": {
+				"Label":        "com.apple.example.ondemand",
+				"Program":      "/usr/libexec/example-ondemand",
+				"RunAtLoad":    true,
+				"KeepAlive":    true,
+				"MachServices": map[string]any{"com.apple.example.ondemand": true},
+			},
+		}
+		return root, daemons, agents
+	}
+
+	assertPruned := func(t *testing.T, root string) {
+		t.Helper()
+		if b, err := os.ReadFile(filepath.Join(root, "System/Library/xpc/.launchd.pruned")); err != nil ||
+			string(b) != macLaunchdPruneVersion {
+			t.Fatalf("stamp = %q (%v), want %q", b, err, macLaunchdPruneVersion)
+		}
+		if _, err := os.Stat(filepath.Join(root, "System/Library/LaunchDaemons/com.apple.endpointsecurity.endpointsecurityd.plist")); !os.IsNotExist(err) {
+			t.Fatalf("endpointsecurityd plist still present in LaunchDaemons (err=%v)", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "System/Library/LaunchDaemons.orig/com.apple.endpointsecurity.endpointsecurityd.plist")); err != nil {
+			t.Fatalf("endpointsecurityd .orig backup missing: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "System/Library/LaunchDaemons/com.apple.mobileactivationd.plist")); err != nil {
+			t.Fatalf("mobileactivationd plist must be preserved: %v", err)
+		}
+		for _, name := range []string{
+			"com.apple.cloudpaird.plist",
+			"com.apple.accessibility.heard.plist",
+			"com.apple.diagnostics_agent.plist",
+			"com.apple.metrickitd.plist",
+			"com.apple.analyticsagent.plist",
+		} {
+			if _, err := os.Stat(filepath.Join(root, "System/Library/LaunchAgents", name)); !os.IsNotExist(err) {
+				t.Fatalf("%s still present in LaunchAgents (err=%v)", name, err)
+			}
+			if _, err := os.Stat(filepath.Join(root, "System/Library/LaunchAgents.orig", name)); err != nil {
+				t.Fatalf("%s .orig backup missing: %v", name, err)
+			}
+		}
+		gotAgent, err := os.ReadFile(filepath.Join(root, "System/Library/LaunchAgents/com.apple.example.ondemand.plist"))
+		if err != nil {
+			t.Fatalf("unrelated agent missing from LaunchAgents: %v", err)
+		}
+		var agentDoc map[string]any
+		if _, err := plist.Unmarshal(gotAgent, &agentDoc); err != nil {
+			t.Fatal(err)
+		}
+		if agentDoc["RunAtLoad"] != nil || agentDoc["KeepAlive"] != nil {
+			t.Fatalf("unrelated agent kept eager keys: %#v", agentDoc)
+		}
+		if ms, _ := agentDoc["MachServices"].(map[string]any); ms["com.apple.example.ondemand"] != true {
+			t.Fatalf("unrelated agent lost MachServices: %#v", agentDoc)
+		}
+
+		rawCache, err := os.ReadFile(filepath.Join(root, "System/Library/xpc/launchd.plist"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if _, err := plist.Unmarshal(rawCache, &doc); err != nil {
+			t.Fatal(err)
+		}
+		lds, _ := doc["LaunchDaemons"].(map[string]any)
+		for _, removedKey := range []string{esKey, cloudpairKey, heardKey, diagKey, metrickitKey, analyticsKey} {
+			if _, present := lds[removedKey]; present {
+				t.Fatalf("%s still present in launchd.plist cache", removedKey)
+			}
+		}
+		if _, present := lds[mobileActKey]; !present {
+			t.Fatal("com.apple.mobileactivationd missing from launchd.plist cache")
+		}
+		cached, _ := lds[unrelatedKey].(map[string]any)
+		if cached == nil {
+			t.Fatal("unrelated agent missing from launchd.plist cache")
+		}
+		if cached["RunAtLoad"] != nil || cached["KeepAlive"] != nil {
+			t.Fatalf("cached unrelated agent kept eager keys: %#v", cached)
+		}
+	}
+
+	buildCache := func(daemons, agents map[string]map[string]any) map[string]any {
+		jobs := map[string]any{}
+		for name, job := range daemons {
+			jobs["/System/Library/LaunchDaemons/"+name] = job
+		}
+		for name, job := range agents {
+			jobs["/System/Library/LaunchAgents/"+name] = job
+		}
+		return map[string]any{"LaunchDaemons": jobs}
+	}
+
+	t.Run("fresh", func(t *testing.T) {
+		root, daemons, agents := makeFixture(t)
+		for name, job := range daemons {
+			raw, err := plist.Marshal(job, plist.XMLFormat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "System/Library/LaunchDaemons", name), raw, 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, job := range agents {
+			raw, err := plist.Marshal(job, plist.XMLFormat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "System/Library/LaunchAgents", name), raw, 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := writePlist(filepath.Join(root, "System/Library/xpc/launchd.plist"), buildCache(daemons, agents)); err != nil {
+			t.Fatal(err)
+		}
+		if err := applyMacLaunchdPruning(root); err != nil {
+			t.Fatalf("applyMacLaunchdPruning: %v", err)
+		}
+		assertPruned(t, root)
+	})
+
+	t.Run("upgrade_from_mac22", func(t *testing.T) {
+		root, daemons, agents := makeFixture(t)
+		for _, origDir := range []string{
+			"System/Library/LaunchDaemons.orig",
+			"System/Library/LaunchAgents.orig",
+		} {
+			if err := os.MkdirAll(filepath.Join(root, origDir), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, job := range daemons {
+			raw, err := plist.Marshal(job, plist.XMLFormat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "System/Library/LaunchDaemons.orig", name), raw, 0o444); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "System/Library/LaunchDaemons", name), raw, 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name, job := range agents {
+			raw, err := plist.Marshal(job, plist.XMLFormat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "System/Library/LaunchAgents.orig", name), raw, 0o444); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "System/Library/LaunchAgents", name), raw, 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cacheDoc := buildCache(daemons, agents)
+		if err := writePlist(filepath.Join(root, "System/Library/xpc/launchd.plist.orig"), cacheDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := writePlist(filepath.Join(root, "System/Library/xpc/launchd.plist"), cacheDoc); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "System/Library/xpc/.launchd.pruned"), []byte("mac-22\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := refreshMacLaunchd(root); err != nil {
+			t.Fatalf("refreshMacLaunchd: %v", err)
+		}
+		assertPruned(t, root)
+	})
+}
