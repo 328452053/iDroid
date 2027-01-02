@@ -37,6 +37,7 @@
 #include "battery.h"
 #include "cellular.h"
 #include "identity.h"
+#include "hostlink_io.h"
 #include "sensors.h"
 #include "log.h"
 #include "panel_reader.h"
@@ -1054,15 +1055,15 @@ void* wifi_cmd_watch(void* arg) {
 
 void run_wifi_client_session(int fd, int wake, uint32_t* cmd_cursor) {
   wifi::set_client_connected(true);
-  timeval tv{2, 0};
-  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
 
   auto flush_commands = [&]() -> bool {
     wifi::Command cmd{};
     uint32_t next_seq = *cmd_cursor;
     while (wifi::next_command(*cmd_cursor, &cmd, &next_seq)) {
       *cmd_cursor = next_seq;
-      if (!write_all(fd, &cmd, sizeof cmd)) return false;
+      if (!hostlink_io::write_all_deadline(fd, &cmd, sizeof cmd,
+                                           hostlink_io::kControlSendTimeoutUs))
+        return false;
     }
     return true;
   };
@@ -2030,7 +2031,8 @@ void TorchSession::send_desired() {
     if (!sync_owner_watch(op, owner_pid)) continue;
     if (client < 0 || gen == sent_cmd_gen) return;
     torch::Request req{torch::kRequestMagic, op, op == torch::kRequestOn ? level : 0.0f};
-    if (!write_all(client, &req, sizeof req)) {
+    if (!hostlink_io::write_all_deadline(client, &req, sizeof req,
+                                         hostlink_io::kControlSendTimeoutUs)) {
       drop_client();
       return;
     }
@@ -2061,8 +2063,6 @@ bool TorchSession::handle_poll(short ls_revents, short wake_revents, short clien
         ucred peer{};
         socklen_t len = sizeof peer;
         if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &len) == 0 && peer.uid == uid) {
-          timeval tv{2, 0};
-          setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
           if (client >= 0) close(client);
           client = fd;
           if (ls == g_torch_listener) g_torch_client = fd;
