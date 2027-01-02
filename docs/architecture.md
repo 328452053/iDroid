@@ -362,7 +362,12 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   keeps its own size (full screen, the size a window opened or arrived at, and the app's own
   shape are not taken for one), and a switch to another system from Settings opens a new
   window in that system's shape where the old one was. iOS stays upright in it: the panel
-  does not turn with the monitor.
+  does not turn with the monitor. Its mouse (an iPhone's or iPad's) is not captured, so it
+  can leave the window as from any other and reach the caption: over the panel Android's
+  arrow is shown, and a press, its drag and release are a touch there. iOS's own pointer
+  does not follow the cursor there, nor does the wheel scroll: an absolute pointer is placed
+  as iOS's interface is turned, which an app may turn inside the window, and the panel does
+  not know that way yet.
 - **Mac shortcuts.** Tap **⌘** to show editing actions such as Select All, Copy, Undo
   and Save. **Full Screen** sends **⌃⌘F** to enter or leave full screen in supported apps.
   These use the foreground Mac app's keyboard shortcuts and its own clipboard.
@@ -404,8 +409,8 @@ benchmarking, and [docs/gpu/README.md](gpu/README.md) for driver workaround deep
   termination notifications as devices come and go. Mouse reports carry timestamped relative
   motion, an eight-button mask and both scroll axes. The registry advertises the five
   standard Android button positions, extra positions as observed, and wheel axes
-  reported by the device. The panel never turns mouse input
-  into touches; iOS handles the pointer and clicks.
+  reported by the device. Outside a desktop window (above), the panel never turns mouse
+  input into touches; iOS handles the pointer and clicks.
 - **Stylus.** What an Android stylus means is decided in one place, `PenState` (plain Java,
   `tests/android/PenStateTest.java`); `PanelView` feeds it the pen's samples and carries out
   what it says. It reads Android's stylus tool types, buttons (including Android 14+
