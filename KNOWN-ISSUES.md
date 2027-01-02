@@ -115,6 +115,9 @@ sign-in gets past the two-factor code and then ends with `ICLOUD_UNSUPPORTED_DEV
 [#5670](https://github.com/tiann/iDroid/issues/5670). `akd`, the daemon behind the alert, writes
 its reason to iOS's unified log, which the shared logs do not carry; to capture that log, see
 [Capturing a system daemon's unified log](docs/development.md#capturing-a-system-daemons-unified-log-akd-authkit).
+Ref-key creation is refused for any key type other than `0` (`kernel/aks.h:672`), and that refusal
+is a limit of this environment rather than the whole of the failure; see
+[this capture](https://github.com/tiann/iDroid/issues/2377#issuecomment-8274933278).
 Add findings to those issues rather than opening a new one, and remove your Apple Account's email,
 tokens and serials from anything you post.
 
