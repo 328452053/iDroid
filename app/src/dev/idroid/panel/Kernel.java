@@ -306,7 +306,7 @@ final class Kernel {
             prepThread.start();
             Runnable awaitPrep = () -> BootWait.joinUninterruptibly(prepThread);
             try {
-                graphics = Gpu.start(c, home, display, lighter, autoQuality, camera, awaitPrep);
+                graphics = Gpu.start(c, home, display, lighter, autoQuality, camera, macPanelSpec, awaitPrep);
             } finally {
                 awaitPrep.run();
             }

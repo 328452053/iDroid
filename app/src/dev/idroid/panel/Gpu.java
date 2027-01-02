@@ -221,16 +221,29 @@ final class Gpu {
     }
 
     /**
+     * Resolves the macOS gpu-host {@code --mode} ("WxH") from the effective panel spec
+     * (including any {@code --panel} override in {@code ikernel.args}), falling back to
+     * {@code fallbackGeom} only when the spec is null or invalid.
+     */
+    static String macHostMode(String macPanelSpec, java.util.function.Supplier<int[]> fallbackGeom) {
+        String mode = BootStats.macPanelMode(macPanelSpec);
+        if (mode != null) return mode;
+        int[] geom = fallbackGeom.get();
+        return geom[0] + "x" + geom[1];
+    }
+
+    /**
      * Starts the host and returns ikernel's options for a boot that draws with it; none
      * where there is no host to start. See attempts() for driver and compositor selection.
      * `lighter`: the iPhone's picture where the CPU draws it (Probe.cpuRendering) or where an
      * Auto-quality boot settles on a small-floor/adapter GPU attempt.
+     * `macPanelSpec`: effective macOS panel spec ("WxH@PPI") including any `--panel` override.
      * Runs beforeOptions (if non-null) before selecting the panel mode when it comes from the guest identity file
      * (iPad), and otherwise after gpu-host is listening and before inspecting root state
      * (wallpaper cache and camera provider) so guest preparation can overlap Vulkan startup.
      */
     static Launch start(Context c, File home, PhoneDisplay display, PhoneDisplay lighter,
-            boolean autoQuality, boolean enableCamera, Runnable beforeOptions) {
+            boolean autoQuality, boolean enableCamera, String macPanelSpec, Runnable beforeOptions) {
         if (!supportsHost()) return Launch.NONE;
         String libs = c.getApplicationInfo().nativeLibraryDir;
         File host = new File(libs, HOST);
@@ -275,8 +288,7 @@ final class Gpu {
                 // them, and the identity says what the guest was told to draw. A watch's stay the
                 // iPhone's, as its case is sized from the watch's own (PanelView, WatchCase).
                 if (device == Device.MAC) {
-                    int[] geom = Device.macPanelGeometry(c);
-                    Collections.addAll(cmd, "--mode", geom[0] + "x" + geom[1]);
+                    Collections.addAll(cmd, "--mode", macHostMode(macPanelSpec, () -> Device.macPanelGeometry(c)));
                 } else if (drawn != null) {
                     Collections.addAll(cmd, "--mode", drawn.mode());
                 } else if (device != Device.WATCH) {

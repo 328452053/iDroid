@@ -80,6 +80,17 @@ public class BootStatsTest {
                 java.util.Arrays.asList("--panel", "1920x1080@160"));
         if (!Boolean.FALSE.equals(BootStats.macPanelPortrait(portraitBoot)))
             throw new AssertionError("effective panel override wins over portrait preference");
+        if (!"3840x2512".equals(BootStats.macPanelMode("3840x2512@480"))
+                || !"1920x1080".equals(BootStats.macPanelMode("1920x1080"))
+                || BootStats.macPanelMode(null) != null
+                || BootStats.macPanelMode("") != null
+                || BootStats.macPanelMode("5000x1080@160") != null
+                || BootStats.macPanelMode("invalid") != null)
+            throw new AssertionError("macPanelMode");
+        String hiResOverride = BootStats.resolvePanelSpec("2560x1674@480",
+                java.util.Arrays.asList("--panel", "3840x2512@480"));
+        if (!"3840x2512".equals(BootStats.macPanelMode(hiResOverride)))
+            throw new AssertionError("macPanelMode after --panel override");
         slowBoot();
         carPlay(BootStats.CarPlayMode.DISPLAY, "", "");
         carPlay(BootStats.CarPlayMode.DISPLAY, "--packages --panel 1x1@1", "--packages --panel 1x1@1");

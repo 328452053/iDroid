@@ -433,8 +433,14 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (mac) {
             setPointerIcon(PointerIcon.getSystemIcon(context, PointerIcon.TYPE_NULL));
             naturalScroll = MacDesktop.effectiveNaturalScroll(MacDesktopPrefs.load(context));
-            int[] geom = Device.macPanelGeometry(context);
-            defaultAspect = (float) geom[0] / geom[1];
+            String spec = Kernel.cachedMacPanelSpec();
+            if (spec == null || spec.isEmpty()) spec = Kernel.effectiveMacPanelSpec(context);
+            float aspect = DesktopShape.aspect(spec, 0f);
+            if (aspect <= 0f) {
+                int[] geom = Device.macPanelGeometry(context);
+                aspect = (float) geom[0] / geom[1];
+            }
+            defaultAspect = aspect;
         } else {
             defaultAspect = device.aspect;
         }

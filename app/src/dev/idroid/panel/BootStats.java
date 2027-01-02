@@ -192,6 +192,12 @@ final class BootStats {
         return dimensions == null ? null : dimensions[1] > dimensions[0];
     }
 
+    /** Returns "WxH" from an effective panel spec ("WxH" or "WxH@PPI"), or null when invalid. */
+    static String macPanelMode(String panelSpec) {
+        int[] dimensions = parsePanelSpec(panelSpec);
+        return dimensions == null ? null : dimensions[0] + "x" + dimensions[1];
+    }
+
     /** Whether macOS is running with a known panel spec different from the next boot's. */
     static boolean macDesktopRestartNeeded(String runningSpec, String effectiveSpec) {
         return runningSpec != null && !runningSpec.equals(effectiveSpec);
