@@ -437,6 +437,7 @@ int main(int argc, char** argv) {
   proc::load_tweak_daemons();
   fileport::init();
   fsevents::init();
+  if (darwin::g_ios_documents) darwin::g_document_event = trap::document_event;
   calendar::watch();  // after fileport::init, whose descriptors have fixed places
   if (darwin::g_macos_ssv) tcp_endpoints::init();
   memobj::init();
