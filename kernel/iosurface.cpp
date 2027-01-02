@@ -671,9 +671,12 @@ bool layout_rows(uint64_t width, uint64_t height, uint64_t ew, uint64_t eh, uint
     return true;
   }
   // A caller may size the buffer to the last row's elements without trailing stride padding
-  // (e.g. (rows - 1) * stride + row_bytes, or row_bytes for a single row).
+  // (e.g. (rows - 1) * stride + row_bytes, or row_bytes for a single row), and without the lead
+  // an IOSurfaceOffset puts before the rows: layout_at backs that lead on top of the rows. A
+  // barcode scanner's 'L008' luma surface comes this way, its 1536 x 2304 rows sized alone with
+  // CoreVideo's 512-byte offset before them.
   const uint64_t min_extent = rows ? (rows - 1) * stride + row_bytes : 0;
-  return lead <= size && min_extent <= size - lead;
+  return min_extent <= size;
 }
 
 // The video formats IOSurface lays out itself as two planes: luma, then chroma.
@@ -1387,8 +1390,9 @@ bool layout_at(Props& p, uint64_t row_align, const gpu::SurfacePlaneLayout& host
     if (p.offset > (1ull << 31) || backed > (1ull << 31) - p.offset) return false;
     backed += p.offset;
   }
-  // A size the creator gave that stops short of the last row's padding is backed to the end of
-  // that padding, so that no copy of whole rows passes the surface's memory.
+  // A size the creator gave that stops short of the last row's padding, or of the lead an
+  // IOSurfaceOffset puts before the rows, is backed to the end of that padding, so that no copy
+  // of whole rows passes the surface's memory.
   if (p.alloc_size && p.alloc_size < backed) p.alloc_size = backed;
   if (!p.alloc_size) p.alloc_size = vm::kPage;
   if (p.alloc_size > (1ull << 31)) return false;

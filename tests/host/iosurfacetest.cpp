@@ -646,7 +646,8 @@ int main() {
     check(iosurface::layout(p) && p.offset == 0x30100, "single-plane BGRA with IOSurfaceOffset accepted");
   }
   {
-    // Single-plane surface with IOSurfaceOffset exceeding alloc_size must be refused.
+    // A size that stops short of the rows' own elements is refused: the lead an IOSurfaceOffset
+    // puts before them is added to the allocation, not taken out of the creator's size (below).
     iosurface::Props p{};
     p.width = 640;
     p.height = 360;
@@ -654,8 +655,24 @@ int main() {
     p.bytes_per_row = 3072;
     p.bytes_per_element = 4;
     p.offset = 0x30100;
-    p.alloc_size = 0x30100 + 359 * 3072 + 640 * 4 - 1;
-    check(!iosurface::layout(p), "single-plane BGRA short of offset + visible rows refused");
+    p.alloc_size = 359 * 3072 + 640 * 4 - 1;
+    check(!iosurface::layout(p), "single-plane BGRA short of its visible rows refused");
+  }
+  {
+    // The 'L008' luma surface a barcode scanner asks for: a size of exactly its rows
+    // (1536 bytes of row x 2304) and the 512-byte IOSurfaceOffset CoreVideo puts before them,
+    // left out of the size it gives. The offset is backed on top of the rows, not refused.
+    iosurface::Props p{};
+    p.width = 1512;
+    p.height = 2304;
+    p.pixel_format = 0x4c303038;  // 'L008'
+    p.bytes_per_row = 1536;
+    p.bytes_per_element = 1;
+    p.offset = 0x200;
+    p.alloc_size = 0x360000;
+    check(iosurface::layout(p) && p.offset == 0x200 &&
+              p.alloc_size == vm::round_up(0x200 + 0x360000),
+          "L008 rows and an offset left out of its size lay out");
   }
   {
     // Second plane with explicit IOSurfacePlaneBase == 0 aliasing plane 0 must be refused
